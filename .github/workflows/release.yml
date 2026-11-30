@@ -61,6 +61,17 @@ jobs:
           releaseBody: See the assets below for Windows (.exe, .msi) and Linux (.rpm for Fedora, .deb, .AppImage) installers.
           releaseDraft: true
 
+      - name: Sign the .rpm for Slate's own updater (it refuses unsigned .rpm updates)
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          rpm=$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n1)
+          npx tauri signer sign "$rpm"
+          gh release upload "$GITHUB_REF_NAME" "$rpm.sig" --clobber
+
       - name: Upload installers as build artifacts
         uses: actions/upload-artifact@v4
         with:
