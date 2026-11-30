@@ -3742,6 +3742,7 @@ dependencies = [
  "base64 0.21.7",
  "dirs 5.0.1",
  "jwalk",
+ "minisign-verify",
  "open",
  "png",
  "rayon",
