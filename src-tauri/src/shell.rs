@@ -49,6 +49,7 @@ mod imp {
     use std::path::Path;
     use windows::core::{Interface, HSTRING, PCSTR, PCWSTR, PSTR};
     use windows::Win32::Foundation::*;
+    use windows::core::HRESULT;
     use windows::Win32::System::Com::IDataObject;
     use windows::Win32::System::DataExchange::*;
     use windows::Win32::System::Memory::*;
@@ -446,6 +447,88 @@ mod imp {
         r
     }
 
+    /// Details Windows knows about a file: dimensions, length, date taken,
+    /// camera, authors, pages… as (label, value) pairs, formatted by Windows.
+    pub fn props(path: &str) -> Vec<(String, String)> {
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::Storage::EnhancedStorage::*;
+        use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::PropertiesSystem::*;
+        let keys: [(&str, PROPERTYKEY); 15] = [
+            ("Dimensions", PKEY_Image_Dimensions),
+            ("Length", PKEY_Media_Duration),
+            ("Date taken", PKEY_Photo_DateTaken),
+            ("Camera", PKEY_Photo_CameraModel),
+            ("Frame rate", PKEY_Video_FrameRate),
+            ("Title", PKEY_Title),
+            ("Artist", PKEY_Music_Artist),
+            ("Album", PKEY_Music_AlbumTitle),
+            ("Year", PKEY_Media_Year),
+            ("Authors", PKEY_Author),
+            ("Pages", PKEY_Document_PageCount),
+            ("Company", PKEY_Company),
+            ("Version", PKEY_FileVersion),
+            ("Bit rate", PKEY_Audio_EncodingBitrate),
+            ("Created", PKEY_DateCreated),
+        ];
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let mut out = vec![];
+        unsafe {
+            if let Ok(store) = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(path), None, GPS_DEFAULT) {
+                for (label, key) in keys.iter() {
+                    let Ok(v) = store.GetValue(key) else { continue };
+                    if v.is_empty() {
+                        continue;
+                    }
+                    if let Ok(s) = PSFormatForDisplayAlloc(key, &v, PDFF_DEFAULT) {
+                        let text = s.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(s.0 as *const _));
+                        // Windows wraps some values in invisible direction marks
+                        let text: String = text.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}' | '\u{202c}')).collect();
+                        let text = text.trim().to_string();
+                        if !text.is_empty() {
+                            out.push((label.to_string(), text));
+                        }
+                    }
+                }
+            }
+            if init {
+                CoUninitialize();
+            }
+        }
+        out
+    }
+
+    /// Windows' own "Map network drive" and "Disconnect" dialogs.
+    pub fn map_drive(hwnd: HWND, connect: bool) -> Result<bool, String> {
+        use windows::Win32::NetworkManagement::WNet::*;
+        const RESOURCETYPE_DISK: u32 = 1;
+        let r = unsafe { if connect { WNetConnectionDialog(hwnd, RESOURCETYPE_DISK) } else { WNetDisconnectDialog(Some(hwnd), RESOURCETYPE_DISK) } };
+        match r.0 {
+            0 => Ok(true),
+            u32::MAX => Ok(false), // cancelled
+            e => Err(windows::core::Error::from_hresult(HRESULT::from_win32(e)).message()),
+        }
+    }
+
+    /// Windows' Format dialog for a drive letter.
+    pub fn format_drive(hwnd: HWND, drive: &str) -> Result<(), String> {
+        let letter = drive.chars().next().filter(|c| c.is_ascii_alphabetic()).ok_or("Choose a drive letter.")?.to_ascii_uppercase();
+        if letter == 'C' {
+            return Err("Windows can't format the drive it's running from.".into());
+        }
+        unsafe { SHFormatDrive(hwnd, letter as u32 - 'A' as u32, SHFMT_ID_DEFAULT, SHFMT_OPT(0)) };
+        Ok(())
+    }
+
+    pub fn rename_drive(drive: &str, label: &str) -> Result<(), String> {
+        use windows::Win32::Storage::FileSystem::SetVolumeLabelW;
+        let root = format!("{}\\", drive.trim_end_matches('\\'));
+        unsafe { SetVolumeLabelW(&HSTRING::from(root), &HSTRING::from(label)) }.map_err(|e| {
+            if e.code() == HRESULT::from_win32(5) { "Renaming this drive needs administrator rights. Use Properties to rename it.".to_string() } else { e.message() }
+        })
+    }
+
     pub fn hwnd_of(w: &tauri::WebviewWindow) -> Result<HWND, String> {
         w.hwnd().map(|h| HWND(h.0 as *mut _)).map_err(|e| e.to_string())
     }
@@ -473,6 +556,17 @@ pub async fn on_ui<R: Send + 'static>(
 mod tests {
     /// Touches the real clipboard, so it only runs when asked for:
     /// cargo test -- --ignored clipboard
+
+    #[test]
+    fn image_details() {
+        let p = std::env::temp_dir().join("slate-props.png");
+        std::fs::write(&p, crate::icons::encode_png(4, 3, &[255u8; 48]).unwrap()).unwrap();
+        let props = super::props(&p.to_string_lossy());
+        let dims = props.iter().find(|(k, _)| k == "Dimensions").map(|(_, v)| v.clone()).unwrap_or_default();
+        assert!(dims.contains('4') && dims.contains('3'), "{props:?}");
+        let _ = std::fs::remove_file(&p);
+    }
+
     #[test]
     #[ignore]
     fn clipboard_round_trip() {

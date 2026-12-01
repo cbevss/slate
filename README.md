@@ -23,6 +23,9 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - Tabs, back/forward/up, a clickable breadcrumb (Ctrl+L to type a path) and a sidebar with Quick access, bookmarks and drives.
 - Folders update by themselves when files change, whichever app changed them.
 - **Recent**: the files you opened or changed lately, wherever they are.
+- **Group by** type, date, size or name, an optional **Date created** column and **item check boxes** (all in the View menu).
+- File details in the preview panel: dimensions, length, date taken, camera, authors, pages and more (Windows).
+- Network shares (`\server\share`), mapped network drives in the drive list, and **Map / Disconnect network drive** (right-click This PC). Right-click a drive to rename, clean up or format it.
 - Details view with sortable columns. Slate remembers how you sort (Modified, newest first, say) across folders and restarts. Multi-select with Ctrl, Shift and type-to-select.
 - Copy, cut, paste, drag and drop, Copy to… and Move to…. On Windows, copy and paste and drag and drop work with every other app: copy in Slate and paste into Explorer, Discord or an email, or drag files between Slate and any app. Pasting a screenshot or copied text into a folder saves it as a file.
 - Rename (F2), new folder (Ctrl+Shift+N), delete to the Recycle Bin or Trash, and permanent delete (Shift+Del).
@@ -45,6 +48,7 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - **Fit check before you copy.** Copy to… shows whether the files will fit on each destination before you start.
 
 **Archives**
+- **Open archives like folders**, as Explorer does with ZIPs: browse inside ZIP, 7z, RAR and TAR files, open a file straight from inside, copy files out with Ctrl+C, or extract just what you selected. (Turn this off in Settings to open archives with your archive app instead.)
 - **Extract** ZIP (including password-protected and AES-encrypted), 7z (including encrypted), RAR, TAR and .tar.gz/.xz/.bz2/.zst, and single .gz/.xz/.bz2/.zst files.
 - **Extract here** is smart. An archive holding one folder gives you just that folder; anything else lands in a new folder named after the archive, so files never spill across your Downloads. **Extract to…** shows whether it fits on each destination first.
 - ZIPs extract on several threads. Progress, cancel and undo work as for copies, and a cancelled or failed extraction leaves nothing behind.

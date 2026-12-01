@@ -14,7 +14,13 @@ pub struct Entry {
     pub dir: bool,
     pub size: u64,
     pub mtime: Option<u64>,
+    /// creation time, for the Date created column
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<u64>,
     pub hidden: bool,
+    /// lives inside an archive (read-only)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inside: bool,
 }
 
 #[derive(Serialize)]
@@ -92,7 +98,9 @@ pub fn list_dir(path: &str) -> Result<Vec<Entry>, String> {
                 dir: md.is_dir(),
                 size: if md.is_dir() { 0 } else { md.len() },
                 mtime: mtime_ms(&md),
+                created: md.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64),
                 hidden: is_hidden(&name, &md),
+                inside: false,
                 name,
             })
         })
@@ -139,8 +147,46 @@ pub fn drives() -> Vec<Drive> {
         }
         out.push(Drive { id, label, icon: if d.is_removable() { "usb" } else { "drive" }, total: d.total_space(), free: d.available_space() });
     }
+    #[cfg(windows)]
+    network_drives(&mut out);
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// Mapped network drives (Z: for \\server\share), which the disk list leaves out.
+#[cfg(windows)]
+fn network_drives(out: &mut Vec<Drive>) {
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW};
+    const DRIVE_REMOTE: u32 = 4;
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) } as usize;
+    for root in String::from_utf16_lossy(&buf[..n.min(buf.len())]).split('\0').filter(|r| !r.is_empty()) {
+        if unsafe { GetDriveTypeW(&HSTRING::from(root)) } != DRIVE_REMOTE {
+            continue;
+        }
+        let id = root.trim_end_matches('\\').to_string();
+        if out.iter().any(|d| d.id == id) {
+            continue;
+        }
+        let mut remote = [0u16; 512];
+        let mut len = remote.len() as u32;
+        let target = if unsafe { WNetGetConnectionW(&HSTRING::from(id.as_str()), Some(PWSTR(remote.as_mut_ptr())), &mut len) }.0 == 0 {
+            let k = remote.iter().position(|&c| c == 0).unwrap_or(0);
+            String::from_utf16_lossy(&remote[..k])
+        } else {
+            String::new()
+        };
+        // \\nas\photos shows as "photos (\\nas)"
+        let name = match target.trim_start_matches('\\').split_once('\\') {
+            Some((server, share)) => format!("{share} (\\\\{server})"),
+            None => "Network drive".to_string(),
+        };
+        let (mut free, mut total) = (0u64, 0u64);
+        let _ = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(root), Some(&mut free), Some(&mut total), None) };
+        out.push(Drive { id: id.clone(), label: format!("{name} ({id})"), icon: "net", total, free });
+    }
 }
 
 pub fn free_space(path: &str) -> u64 {

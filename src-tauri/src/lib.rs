@@ -62,8 +62,31 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 #[tauri::command]
-async fn list_dir(path: String) -> Result<Vec<fsops::Entry>, String> {
-    blocking(move || fsops::list_dir(&path)).await?
+async fn list_dir(path: String, password: Option<String>) -> Result<Vec<fsops::Entry>, String> {
+    blocking(move || {
+        let os = fsops::os_path(&path);
+        if !os.is_dir() {
+            // a folder inside an archive, like Explorer's compressed folders
+            if let Some((arc, inner)) = archive::locate(&os) {
+                return archive::browse(&arc, &inner, &path, std::path::MAIN_SEPARATOR, password.as_deref());
+            }
+        }
+        fsops::list_dir(&path)
+    })
+    .await?
+}
+
+/// Copy entries out of an archive to a private temp folder: to open one, or
+/// to put them on the clipboard or drag them somewhere.
+#[tauri::command]
+async fn extract_temp(paths: Vec<String>, password: Option<String>) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let first = paths.first().ok_or("Nothing selected")?;
+        let (arc, _) = archive::locate(&fsops::os_path(first)).ok_or("That isn't inside an archive.")?;
+        let inners: Vec<String> = paths.iter().filter_map(|p| archive::locate(&fsops::os_path(p)).map(|(_, i)| i)).collect();
+        archive::extract_temp(&arc, &inners, password.as_deref()).map(|v| v.iter().map(|p| fsops::ui_path(p)).collect())
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -348,8 +371,14 @@ async fn archive_list(path: String, password: Option<String>) -> Result<archive:
 }
 
 #[tauri::command]
-fn extract(app: tauri::AppHandle, path: String, dest: String, smart: bool, password: Option<String>) -> Result<u64, String> {
-    archive::extract(app, fsops::os_path(&path).to_string_lossy().into_owned(), fsops::os_path(&dest).to_string_lossy().into_owned(), smart, password)
+fn extract(app: tauri::AppHandle, path: String, dest: String, smart: bool, password: Option<String>, items: Option<Vec<String>>) -> Result<u64, String> {
+    // `items` are paths inside the archive at `path` (which may itself be a folder inside it)
+    let os = fsops::os_path(&path);
+    let (arc, base) = if os.is_file() { (os, String::new()) } else { archive::locate(&os).ok_or("That isn't an archive.")? };
+    let items: Vec<String> = items.unwrap_or_default().iter().filter_map(|p| archive::locate(&fsops::os_path(p)).map(|(_, i)| i)).collect();
+    // "everything" always means the whole archive, from its top
+    let base = if items.is_empty() { String::new() } else { base };
+    archive::extract(app, arc.to_string_lossy().into_owned(), fsops::os_path(&dest).to_string_lossy().into_owned(), smart, password, archive::Sel { base, items })
 }
 
 #[tauri::command]
@@ -386,6 +415,70 @@ async fn new_types() -> Result<Vec<extras::NewType>, String> {
 #[tauri::command]
 async fn new_file(dir: String, ext: String) -> Result<String, String> {
     blocking(move || extras::new_file(&fsops::os_path(&dir).to_string_lossy(), &ext)).await?
+}
+
+#[tauri::command]
+async fn file_props(path: String) -> Result<Vec<(String, String)>, String> {
+    #[cfg(windows)]
+    return blocking(move || shell::props(&fsops::os_path(&path).to_string_lossy())).await;
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(vec![])
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn network_drive(window: tauri::WebviewWindow, connect: bool) -> Result<bool, String> {
+    shell::on_ui(window, move |h| shell::map_drive(h, connect)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn format_drive(window: tauri::WebviewWindow, drive: String) -> Result<(), String> {
+    shell::on_ui(window, move |h| shell::format_drive(h, &drive)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn rename_drive(drive: String, label: String) -> Result<(), String> {
+    blocking(move || shell::rename_drive(&drive, &label)).await?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn clean_drive(drive: String) -> Result<(), String> {
+    let letter: String = drive.chars().take(2).collect();
+    std::process::Command::new("cleanmgr.exe").arg("/d").arg(letter).spawn().map(|_| ()).map_err(|e| format!("Couldn't start Disk Clean-up: {e}"))
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn network_drive(connect: bool) -> Result<bool, String> {
+    let _ = connect;
+    Err("Only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn format_drive(drive: String) -> Result<(), String> {
+    let _ = drive;
+    Err("Only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn rename_drive(drive: String, label: String) -> Result<(), String> {
+    let _ = (drive, label);
+    Err("Only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn clean_drive(drive: String) -> Result<(), String> {
+    let _ = drive;
+    Err("Only available on Windows.".into())
 }
 
 pub fn run() {
@@ -439,7 +532,8 @@ pub fn run() {
             picker_request, picker_done, picker_enabled, set_picker,
             clip_set, clip_get, clip_save, key_state, drag_out, shell_menu, properties, open_with,
             archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file,
-            clashes, watch, recent_files, eject, open_terminal, create_shortcut, read_text
+            clashes, watch, recent_files, eject, open_terminal, create_shortcut, read_text, extract_temp,
+            file_props, network_drive, format_drive, rename_drive, clean_drive
         ])
         .run(tauri::generate_context!())
         .expect("error while running Slate");

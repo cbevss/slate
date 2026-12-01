@@ -86,7 +86,13 @@
       properties: (paths) => invoke("properties", { paths }),
       openWith: (path) => invoke("open_with", { path }),
       archiveList: (path, password) => invoke("archive_list", { path, password: password || null }),
-      extract: (path, dest, smart, password, onProgress) => job(invoke("extract", { path, dest, smart, password: password || null }), onProgress),
+      extract: (path, dest, smart, password, onProgress, items) => job(invoke("extract", { path, dest, smart, password: password || null, items: items || null }), onProgress),
+      extractTemp: (paths, password) => invoke("extract_temp", { paths, password: password || null }),
+      props: (path) => invoke("file_props", { path }),
+      networkDrive: (connect) => invoke("network_drive", { connect }),
+      formatDrive: (drive) => invoke("format_drive", { drive }),
+      renameDrive: (drive, label) => invoke("rename_drive", { drive, label }),
+      cleanDrive: (drive) => invoke("clean_drive", { drive }),
       compress: (paths, dest, onProgress) => job(invoke("compress", { paths, dest }), onProgress),
       binRestore: (keys) => invoke("bin_restore", { keys }),
       binPurge: (keys) => invoke("bin_purge", { keys }),
@@ -133,6 +139,12 @@
       if (path === "::recent") { const all = []; F.walk((n, p, parent) => { if (!n.dir) all.push({ name: n.name, dir: false, path: p, size: n.size, mtime: n.mtime, from: parent, recent: true, hidden: false }); }); return all.sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).slice(0, 40); }
       if (path === "::bin") return trashBin.map((t) => ({ name: t.e.name, dir: !!t.e.dir, path: "bin:" + t.p, size: t.e.dir ? 0 : t.e.size, mtime: t.at, from: t.p.slice(0, t.p.lastIndexOf("\\")), bin: true, hidden: false }));
       const l = F.list(path);
+      const arc = path.match(/^(.*?[.](zip|7z|rar|tar|tgz|gz))(?:\\(.*))?$/i);
+      if (!l && arc) {
+        const inner = arc[3] || "";
+        const kids = inner ? [["readme.txt", false, 2048], ["setup.exe", false, 4194304]] : [[arc[1].slice(arc[1].lastIndexOf("\\") + 1).replace(/[.][^.]+$/, ""), true, 0], ["license.txt", false, 1024]];
+        return wait(kids.map(([name, dir, size]) => ({ name, dir, size, mtime: Date.now() - 86400000, path: path + "\\" + name, hidden: false, inside: true })));
+      }
       if (!l) throw new Error(`${path} no longer exists.`);
       return wait(l.map((e) => ({ ...e, hidden: false })));
     },
@@ -207,6 +219,12 @@
       const n = path.slice(path.lastIndexOf("\\") + 1).replace(/[.][^.]+$/, "");
       return wait({ format: "ZIP archive", files: 3, dirs: 1, bytes: 5242880, encrypted: false, top: [n], items: [{ name: n, dir: true, size: 0 }, { name: n + "/readme.txt", dir: false, size: 2048 }, { name: n + "/setup.exe", dir: false, size: 4194304 }, { name: n + "/data.bin", dir: false, size: 1046528 }] }, 80);
     },
+    async extractTemp(paths) { return paths; },
+    async props() { return [["Dimensions", "4032 x 3024"], ["Date taken", "12/11/2026 14:02"], ["Camera", "Pixel 9"]]; },
+    async networkDrive() { throw new Error("Install the Slate app on Windows to map network drives."); },
+    async formatDrive() { throw new Error("Install the Slate app on Windows to format drives."); },
+    async renameDrive() { throw new Error("Install the Slate app on Windows to rename drives."); },
+    async cleanDrive() { throw new Error("Install the Slate app on Windows to clean up drives."); },
     async extract(path, dest, smart, password, onProgress) {
       const stem = path.slice(path.lastIndexOf("\\") + 1).replace(/[.](zip|7z|rar|tgz|gz|xz)$/i, "").replace(/[.]tar$/i, "");
       let resolve; const done = new Promise((r) => (resolve = r));
