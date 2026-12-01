@@ -77,7 +77,7 @@
     mp4: ["Video", "video"], mkv: ["Video", "video"], mov: ["Video", "video"], avi: ["Video", "video"], webm: ["Video", "video"],
     m4a: ["Audio", "audio"], flac: ["Audio", "audio"], mp3: ["Audio", "audio"], wav: ["Audio", "audio"], ogg: ["Audio", "audio"],
     zip: ["ZIP archive", "archive"], "7z": ["7z archive", "archive"], rar: ["RAR archive", "archive"], gz: ["Archive", "archive"], xz: ["Archive", "archive"], tar: ["Archive", "archive"],
-    iso: ["Disc image", "disc"], img: ["Disc image", "disc"], exe: ["Application", "app"], msi: ["Installer", "app"], appimage: ["Application", "app"], rpm: ["Package", "archive"], deb: ["Package", "archive"],
+    iso: ["Disc image", "disc"], img: ["Disc image", "disc"], exe: ["Application", "app"], lnk: ["Shortcut", "app"], url: ["Internet shortcut", "app"], msi: ["Installer", "app"], appimage: ["Application", "app"], rpm: ["Package", "archive"], deb: ["Package", "archive"],
     rs: ["Rust source", "doc"], html: ["HTML", "doc"], css: ["Stylesheet", "doc"], js: ["JavaScript", "doc"], ts: ["TypeScript", "doc"], json: ["JSON", "doc"], toml: ["TOML", "doc"], py: ["Python", "doc"],
   };
   const ext = (n) => { const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toLowerCase() : ""; };
@@ -203,11 +203,12 @@
   /* ---------- paths (Windows "C:\a\b" or Linux "/a/b"; "" is This PC) ---------- */
   const WIN = FSX.platform === "windows";
   const BIN = "::bin", isBin = (p) => p === BIN;
+  const RECENT = "::recent", isRecent = (p) => p === RECENT, isVirtual = (p) => !!p && p.startsWith("::");
   const BIN_NAME = FSX.platform === "windows" ? "Recycle Bin" : "Trash";
   const ARCH = /[.](zip|7z|rar|tar|tgz|txz|tbz2?|tzst|gz|xz|bz2|zst)$/i;
   const isArchive = (e) => !!e && !e.dir && !e.bin && ARCH.test(e.name);
-  function split(p) { if (!p) return []; if (p === BIN) return [BIN]; if (WIN) return p.split("\\").filter(Boolean); return p === "/" ? ["/"] : ["/", ...p.split("/").filter(Boolean)]; }
-  function join(parts) { if (!parts.length) return ""; if (parts[0] === BIN) return BIN; if (WIN) return parts.join("\\"); return parts.length === 1 ? "/" : "/" + parts.slice(1).join("/"); }
+  function split(p) { if (!p) return []; if (isVirtual(p)) return [p]; if (WIN) return p.split("\\").filter(Boolean); return p === "/" ? ["/"] : ["/", ...p.split("/").filter(Boolean)]; }
+  function join(parts) { if (!parts.length) return ""; if (isVirtual(parts[0])) return parts[0]; if (WIN) return parts.join("\\"); return parts.length === 1 ? "/" : "/" + parts.slice(1).join("/"); }
   const parentOf = (p) => { const s = split(p); return s.length <= 1 ? "" : join(s.slice(0, -1)); };
   const child = (dir, name) => (WIN ? dir + "\\" + name : dir === "/" ? "/" + name : dir + "/" + name);
   const nameOf = (p) => { const s = split(p); return s[s.length - 1] || ""; };
@@ -218,6 +219,7 @@
   function baseOf(p) {
     if (p === "") return "This PC";
     if (p === BIN) return BIN_NAME;
+    if (p === RECENT) return "Recent";
     const d = FSX.drives().find((x) => x.id === p);
     if (d) return d.label;
     return nameOf(p);
@@ -249,6 +251,7 @@
     const s = pref("startIn");
     if (s === "home") return [HOME];
     if (s === "thispc") return [""];
+    if (s === "recent") return [RECENT];
     if (s === "downloads") return [firstPlace("Downloads") || HOME];
     return savedTabs && savedTabs.length ? savedTabs : [firstPlace("Downloads") || HOME];
   }
@@ -443,7 +446,7 @@
     const marks = store.get("bookmarks", defaultMarks());
     const nav = (label, path, ic, extra = "", mark = false) =>
       `<button class="nav" data-path="${esc(path)}"${mark ? " data-mark" : ""}${cur === path ? ' aria-current="true"' : ""} title="${esc(path || "This PC")}">${icon(ic)}<span>${esc(label)}</span>${extra}</button>`;
-    let h = `<h2>Quick access</h2>`;
+    let h = `<h2>Quick access</h2>` + nav("Recent", RECENT, "clock");
     FSX.places().forEach((pl) => {
       const n = cur === pl.path ? entries(pane()).length : null;
       h += nav(pl.label, pl.path, pl.icon, n != null ? `<small class="num">${n.toLocaleString()}</small>` : "");
@@ -456,10 +459,11 @@
     h += nav(BIN_NAME, BIN, "trash");
     FSX.drives().forEach((d) => {
       const used = d.total ? 1 - d.free / d.total : 0;
-      h += `<button class="nav drive" data-path="${esc(d.id)}"${cur === d.id ? ' aria-current="true"' : ""}><span class="top">${icon(d.icon)}<span>${esc(d.label)}</span><small class="num">${fmtSize(d.free)} free</small></span><span class="track"><i style="width:${(used * 100).toFixed(1)}%"></i></span></button>`;
+      h += `<div class="drvrow"><button class="nav drive" data-path="${esc(d.id)}"${cur === d.id ? ' aria-current="true"' : ""}><span class="top">${icon(d.icon)}<span>${esc(d.label)}</span><small class="num">${fmtSize(d.free)} free</small></span><span class="track"><i style="width:${(used * 100).toFixed(1)}%"></i></span></button>${d.icon === "usb" && FSX.real ? `<button class="ib eject" data-eject="${esc(d.id)}" aria-label="Eject ${esc(d.label)}" title="Eject">${icon("eject")}</button>` : ""}</div>`;
     });
     if (FSX.simulated) h += `<div class="sample">Showing sample files and simulated transfer speeds. Install the Slate app to browse your real folders.</div>`;
     side.innerHTML = h;
+    side.querySelectorAll("[data-eject]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); ejectDrive(b.dataset.eject); }));
     side.querySelectorAll(".nav").forEach((b) => {
       b.onclick = () => go(S.pane, b.dataset.path);
       b.ondragover = (e) => { if (b.dataset.path) { e.preventDefault(); b.classList.add("drop"); } };
@@ -473,6 +477,7 @@
 
   /* ---------- file pane ---------- */
   const FILE_COLS = [["name", "Name", ""], ["mtime", "Modified", "c-mod"], ["type", "Type", "c-type"], ["size", "Size", "r"]];
+  const RECENT_COLS = [["name", "Name", ""], ["mtime", "Used", "c-mod"], ["type", "Location", "c-type"], ["size", "Size", "r"]];
   const BIN_COLS = [["name", "Name", ""], ["mtime", "Deleted", "c-mod"], ["type", "Original location", "c-type"], ["size", "Size", "r"]];
   const paneBox = (i) => (i === 0 ? $("#pane-a") : $("#pane-b"));
   function renderPane(i, animateRows = false) {
@@ -483,9 +488,10 @@
     const old = box.querySelector(".list");
     const prevScroll = old ? old.scrollTop : 0;
     const bin = isBin(p.path);
-    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : bin ? "trash" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
+    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : bin ? "trash" : isRecent(p.path) ? "clock" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
     if (bin && !PICK) h += `<div class="binbar">${icon("trash")}<span>${list.length ? `${plural(list.length, "item")} you can restore` : `Nothing in the ${BIN_NAME}`}</span><button class="btn sm" data-binall="restore"${list.length ? "" : " disabled"}>${icon("restore")}Restore all</button><button class="btn sm" data-binall="empty"${list.length ? "" : " disabled"}>${icon("trash")}Empty ${BIN_NAME}</button></div>`;
-    const COLS = bin ? BIN_COLS : FILE_COLS;
+    const recent = isRecent(p.path);
+    const COLS = bin ? BIN_COLS : recent ? RECENT_COLS : FILE_COLS;
     const fOn = (k) => (k === "name" ? (p.filters.name && p.filters.name.size) || p.filters.text : p.filters[k] && p.filters[k].size);
     h += `<div class="cols">${COLS.map(([k, label, cls]) => `<div class="${cls}"><button data-sort="${k}"${p.sort.key === k ? ` aria-sort="${p.sort.dir > 0 ? "ascending" : "descending"}"` : ""}>${label}${p.sort.key === k ? icon("up") : ""}</button><button class="fbtn${fOn(k) ? " on" : ""}" data-filter="${k}" aria-label="Filter by ${label.toLowerCase()}" aria-haspopup="menu" title="Filter by ${label.toLowerCase()}">${icon(fOn(k) ? "filter" : "sort")}</button></div>`).join("")}</div>`;
     if (filterOn(p)) {
@@ -500,12 +506,13 @@
     if (!list.length) h += filterOn(p)
       ? `<div class="empty"><div><b>Nothing matches these filters</b>${plural(baseList(p).length, "item")} here are hidden by the filters above.</div></div>`
       : bin ? `<div class="empty"><div><b>The ${BIN_NAME} is empty</b>Things you delete wait here until you empty it.</div></div>`
+      : recent ? `<div class="empty"><div><b>No recent files</b>Files you open or change will show up here.</div></div>`
       : `<div class="empty"><div><b>This folder is empty</b>${PICK ? "Choose another folder." : "Drop files here, or press Ctrl+Shift+N to make a new folder."}</div></div>`;
     // render in one string; rows beyond the first screen skip the entrance animation
     const rows = [];
     const drag = FSX.nativeDrag || bin ? "false" : "true";
     for (let n = 0; n < list.length; n++) {
-      const e = list[n], k = kind(e), typeText = bin ? esc(e.from || "") : k.label;
+      const e = list[n], k = kind(e), typeText = bin || recent ? esc(e.from || "") : k.label;
       const sel = p.sel.has(e.path);
       const cut = S.clip && S.clip.mode === "cut" && S.clip.paths.includes(e.path);
       const sz = e.drive ? `${fmtSize(e.drive.free)} free` : e.dir ? (sizes.has(e.path) ? fmtSize(sizes.get(e.path)) : e.items != null ? plural(e.items, "item") : "") : fmtSize(e.size);
@@ -688,7 +695,7 @@
       const box = paneBox(i);
       if (!box.contains(t)) continue;
       const p = pane(i);
-      if (!p.path) return null;
+      if (!p.path || isRecent(p.path)) return null;
       const r = t.closest(".row");
       const e = r && rowsOf(i).find((x) => x.path === r.dataset.path);
       if (e && e.dir && !e.bin) return { path: e.path, el: r };
@@ -786,6 +793,8 @@
   /** Re-read folders from disk and re-render if anything changed. */
   async function refresh(paths) {
     const uniq = [...new Set(paths)];
+    // folder sizes measured earlier may be out of date now
+    for (const k of [...sizes.keys()]) if (uniq.some((u) => k === u || k.startsWith(u + FSX.sep) || u.startsWith(k + FSX.sep))) sizes.delete(k);
     let changed = false;
     await Promise.all(uniq.map(async (path) => {
       const before = cache.get(path);
@@ -834,6 +843,7 @@
         <h3>${esc(e.name)}</h3><div class="meta num"><span id="pv-size">${sz}</span> · ${k.label}</div>
         <dl class="kv num">${rows}</dl>
         <div class="acts">${isArchive(e) ? `<button class="btn primary" data-act="extracthere">${icon("extract")}Extract here</button><button class="btn" data-act="extractto">Extract to…</button><button class="btn" data-act="open">Open</button>` : `<button class="btn primary" data-act="open">${icon("open")}Open</button>${e.drive || e.bin ? "" : `<button class="btn" data-act="copyto">Copy to…</button><button class="btn" data-act="moveto">Move to…</button>`}`}</div>${isArchive(e) ? `<div class="arch" id="pv-arch"><p class="sub">Looking inside…</p></div>` : ""}`;
+      if (!e.dir && !e.drive && !e.bin) mediaPreview(e, token);
       if (isArchive(e)) FSX.archiveList(e.path).then((l) => {
         if (token !== prevToken || !$("#pv-arch")) return;
         const head = `${plural(l.files, "file")}${l.dirs ? `, ${plural(l.dirs, "folder")}` : ""}${l.bytes ? ` · ${fmtSize(l.bytes)} unpacked` : ""}`;
@@ -853,6 +863,46 @@
       }).catch(() => { if ($("#pv-size")) $("#pv-size").textContent = "Size unavailable"; });
     }
     box.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => (b.dataset.act === "hash" ? hashPreview(sel[0], token) : act(b.dataset.act, 0))));
+  }
+  const PV_IMG = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "ico"]);
+  const PV_VID = new Set(["mp4", "webm", "m4v", "mov", "ogv"]);
+  const PV_AUD = new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"]);
+  const PV_TXT = new Set(["txt", "md", "markdown", "log", "csv", "tsv", "json", "jsonc", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "gitignore", "js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "html", "htm", "vue", "svelte", "py", "rs", "go", "c", "h", "cpp", "hpp", "cs", "java", "kt", "swift", "rb", "php", "lua", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "sql", "srt", "vtt", "nfo", "reg", "properties", "gradle", "dockerfile", "makefile"]);
+  // the preview panel shows the file itself, not just an icon
+  function mediaPreview(e, token) {
+    const x = ext(e.name).toLowerCase() || e.name.toLowerCase();
+    const art = $("#prev .art");
+    const url = FSX.assetUrl ? FSX.assetUrl(e.path) : null;
+    const still = () => token === prevToken && $("#prev .art") === art;
+    const show = (html, cls) => { if (!still()) return; art.innerHTML = html; art.classList.add("media", cls); };
+    if (url && PV_IMG.has(x)) {
+      const img = new Image(); img.alt = ""; img.decoding = "async";
+      img.onload = () => { if (still()) { art.innerHTML = ""; art.appendChild(img); art.classList.add("media", "pic"); } };
+      img.onerror = () => thumbPreview(e, token, art);
+      img.src = url;
+      return;
+    }
+    if (url && PV_VID.has(x)) return show(`<video src="${url}" controls preload="metadata"></video>`, "vid");
+    if (url && PV_AUD.has(x)) { art.insertAdjacentHTML("afterend", `<div class="aud"><audio src="${url}" controls preload="metadata"></audio></div>`); return; }
+    if (url && x === "pdf") return show(`<iframe src="${url}#toolbar=0&navpanes=0" title="${esc(e.name)}"></iframe>`, "doc");
+    if (PV_TXT.has(x) && (e.size || 0) < 50 * 1048576) {
+      FSX.readText(e.path, 24576).then((t) => {
+        if (!still() || t.binary || !t.text.trim()) return;
+        const lines = t.text.split(/\r?\n/).slice(0, 200).join("\n");
+        art.insertAdjacentHTML("afterend", `<pre class="peek">${esc(lines)}${t.truncated || t.text.split(/\n/).length > 200 ? "\n…" : ""}</pre>`);
+      }).catch(() => {});
+      return;
+    }
+    thumbPreview(e, token, art);
+  }
+  // anything else Windows can draw (HEIC, video it can't play, Office files…)
+  function thumbPreview(e, token, art) {
+    if (!FSX.real || !WIN) return;
+    FSX.thumbs([e.path], 512).then((m) => {
+      const u = m[e.path];
+      if (!u || token !== prevToken || $("#prev .art") !== art) return;
+      art.innerHTML = `<img src="${u}" alt="">`; art.classList.add("media", "pic");
+    }).catch(() => {});
   }
   function folderBytes(path) { return sizes.has(path) ? Promise.resolve(sizes.get(path)) : FSX.dirSize(path).then((d) => (sizes.set(path, d.bytes), d.bytes)).catch(() => 0); }
   function hashPreview(e, token) {
@@ -878,7 +928,31 @@
     $("#st-drv").textContent = pane().path && d ? `${d.label} · ${fmtSize(d.free)} free of ${fmtSize(d.total)}` : plural(FSX.drives().length, "drive");
   }
 
-  function renderChrome() { renderTabs(); renderPath(); renderSide(); renderPreview(); renderStatus(); }
+  function renderChrome() { renderTabs(); renderPath(); renderSide(); renderPreview(); renderStatus(); syncWatch(); }
+  // keep the folders on screen live: changes made by any app show up by themselves
+  let watched = "";
+  function syncWatch() {
+    if (!FSX.real) return;
+    const want = [...new Set(visiblePanes().map((i) => pane(i).path).filter((x) => x && !isVirtual(x)))];
+    const key = want.join("|");
+    if (key !== watched) { watched = key; FSX.watch(want).catch(() => {}); }
+  }
+  const renaming = () => !!document.querySelector(".row.renaming");
+  let liveQueue = new Set(), liveTimer = 0;
+  function liveRefresh() {
+    clearTimeout(liveTimer);
+    // don't yank a rename box or an open menu out from under you
+    if (renaming() || !$("#menu").hidden) { liveTimer = setTimeout(liveRefresh, 700); return; }
+    const paths = [...liveQueue]; liveQueue.clear();
+    const shown = new Set(visiblePanes().map((i) => pane(i).path));
+    paths.forEach((x) => { if (!shown.has(x)) cache.delete(x); });
+    const now = paths.filter((x) => shown.has(x));
+    if (now.length) refresh(now);
+    if (visiblePanes().some((i) => isRecent(pane(i).path))) liveTimer2();
+  }
+  let recentTimer = 0;
+  function liveTimer2() { clearTimeout(recentTimer); recentTimer = setTimeout(() => refresh([RECENT]), 3000); }
+  if (FSX.onChanged) FSX.onChanged((paths) => { paths.forEach((x) => liveQueue.add(x)); clearTimeout(liveTimer); liveTimer = setTimeout(liveRefresh, 120); });
   function renderAll(panes = false) {
     if (panes) visiblePanes().forEach((i) => renderPane(i, true));
     else if (S.layout === "dual") renderPane(S.pane === 0 ? 1 : 0);
@@ -886,10 +960,12 @@
   }
 
   /* ---------- actions ---------- */
+  const NEEDS_FOLDER = new Set(["paste", "newfolder", "compress", "extracthere", "extractfolder", "terminal", "sizes"]);
   const BIN_ACTS = new Set(["selectall", "delete", "delete-permanent", "restore", "restoreall", "empty", "open"]);
   function act(name, i = S.pane) {
     const sel = selected(i);
     if (isBin(pane(i).path) && !BIN_ACTS.has(name)) return;
+    if (isRecent(pane(i).path) && (NEEDS_FOLDER.has(name) || name.startsWith("newfile:"))) return toast("Open a folder to do that here.");
     if (name.startsWith("newfile:")) return newFile(i, name.slice(8));
     switch (name) {
       case "open":
@@ -905,6 +981,11 @@
       case "properties": FSX.properties(sel.length ? sel.map((e) => e.path) : [pane(i).path]).catch((x) => toast(err(x))); break;
       case "openwith": if (sel[0] && !sel[0].dir) FSX.openWith(sel[0].path).catch((x) => toast(err(x))); break;
       case "more": windowsMenu(i, false); break;
+      case "terminal": FSX.terminal(sel.length === 1 && sel[0].dir ? sel[0].path : pane(i).path).catch((x) => toast(err(x))); break;
+      case "shortcut": if (sel.length) makeShortcuts(i, sel); break;
+      case "invert": { const p = pane(i); const all = rowsOf(i).map((e) => e.path); p.sel = new Set(all.filter((x) => !p.sel.has(x))); refreshSelection(i); break; }
+      case "selectnone": pane(i).sel.clear(); refreshSelection(i); break;
+      case "eject": { const d = sel[0] && sel[0].drive; if (d) ejectDrive(d.id); break; }
       case "copy": case "cut":
         if (!sel.length) return;
         S.clip = { mode: name, paths: sel.map((e) => e.path) };
@@ -1152,8 +1233,42 @@
     Promise.all(measure).then((b) => { bytes = b.reduce((a, x) => a + x, 0); if (!$("#dlg-scrim").hidden) draw(); });
     [...new Set(opts.map(([p]) => driveOf(p)))].forEach((d) => FSX.freeSpace(d || opts.find(([p]) => driveOf(p) === d)[0]).then((f) => { free.set(d, f); if (!$("#dlg-scrim").hidden) draw(); }));
   }
-  async function runTransfer(mode, paths, dest) {
+  function askConflict(clashes, mode) {
+    return new Promise((resolve) => {
+      let pick = "replace";
+      const one = clashes.length === 1, c0 = clashes[0];
+      const both = (c) => c.dir && c.old_dir;
+      const anyDir = clashes.some(both);
+      const opts = [
+        ["replace", anyDir ? "Replace and merge" : "Replace", anyDir ? "Files with the same name are replaced; folders are merged. Replaced files go to the " + BIN_NAME + "." : `The ${one ? "old one goes" : "old ones go"} to the ${BIN_NAME}, so you can get ${one ? "it" : "them"} back.`],
+        ["skip", one ? "Skip this one" : "Skip these", `Leave ${one ? "it" : "them"} as ${one ? "it is" : "they are"}; everything else is ${mode === "move" ? "moved" : "copied"}.`],
+        ["keep", "Keep both", `The new ${one ? "one gets" : "ones get"} a number, like “${esc(c0.name.replace(/(\.[^.]*)?$/, (x) => " (2)" + (x || "")))}”.`],
+      ];
+      const when = (t) => (t ? fmtDate(t) : "unknown date");
+      const rows = clashes.slice(0, 5).map((c) => `<li>${icon(c.dir ? "folder" : kind({ name: c.name, dir: false }).icon)}<span class="nm">${esc(c.name)}</span><small class="num">${c.dir ? "Folder" : fmtSize(c.size)} · ${when(c.mtime)}<br>there now: ${c.old_dir ? "Folder" : fmtSize(c.old_size)} · ${when(c.old_mtime)}${!c.dir && !c.old_dir && c.mtime && c.old_mtime ? (c.mtime > c.old_mtime ? " · <b>yours is newer</b>" : c.mtime < c.old_mtime ? " · <b>yours is older</b>" : "") : ""}</small></li>`).join("");
+      const draw = () => {
+        $("#dlg-body").innerHTML = `<ul class="plist clash">${rows}${clashes.length > 5 ? `<li class="more">and ${clashes.length - 5} more</li>` : ""}</ul><div class="choices" role="radiogroup">${opts.map(([v, t, d]) => `<button class="choice" role="radio" aria-checked="${v === pick}" data-v="${v}"><b>${t}</b><span>${d}</span></button>`).join("")}</div>`;
+        $("#dlg-body").querySelectorAll(".choice").forEach((b) => { b.onclick = () => { pick = b.dataset.v; draw(); $(`#dlg-body .choice[data-v="${pick}"]`).focus(); }; b.ondblclick = () => { pick = b.dataset.v; $("#dlg-ok").click(); }; });
+      };
+      modal({
+        title: one ? `“${c0.name}” is already there` : `${plural(clashes.length, "item")} with the same name are already there`,
+        sub: "Choose what to do. This applies to all of them.",
+        body: "", ok: "Continue", wide: true,
+        onOk: () => resolve(pick), onCancel: () => resolve(null),
+        onOpen: () => { draw(); $("#dlg-body .choice").focus(); },
+      });
+    });
+  }
+  async function runTransfer(mode, paths, dest, onConflict) {
     if (S.xfer) return toast("Another transfer is running. Wait for it to finish, then try again.");
+    if (!onConflict) {
+      const clashes = await FSX.clashes(paths, dest).catch(() => []);
+      if (clashes.length) {
+        const choice = await askConflict(clashes, mode);
+        if (!choice) return;
+        return runTransfer(mode, paths, dest, choice);
+      }
+    }
     let h;
     const start = performance.now();
     const label = `${mode === "move" ? "Moving" : "Copying"} ${plural(paths.length, "item")} to ${baseOf(dest)}${FSX.simulated ? " (simulated)" : ""}`;
@@ -1165,7 +1280,7 @@
         const left = p.bytes_per_sec > 0 ? Math.ceil((p.total - p.done) / p.bytes_per_sec) : null;
         $("#x-info").textContent = p.state === "paused" ? `Paused · ${fmtSize(p.done)} of ${fmtSize(p.total)}`
           : `${fmtSize(p.done)} of ${fmtSize(p.total)}${p.bytes_per_sec ? ` · ${fmtSize(p.bytes_per_sec)}/s` : ""}${left != null ? ` · ${left < 60 ? left + " s" : Math.ceil(left / 60) + " min"} left` : ""}`;
-      });
+      }, onConflict === "keep" ? null : onConflict);
     } catch (e) { return toast(err(e)); }
     S.xfer = S.xfer || h;
     let paused = false;
@@ -1195,7 +1310,8 @@
     }
     const speed = res.total && secs > 0.3 && !FSX.simulated ? ` in ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s (${fmtSize(res.total / secs)}/s)` : "";
     if (res.errors && res.errors.length) toast(`${mode === "move" ? "Moved" : "Copied"} with ${plural(res.errors.length, "problem")}: ${res.errors[0]}`);
-    else toast(`${mode === "move" ? "Moved" : "Copied"} ${plural(moved.length, "item")} to ${baseOf(dest)}${speed}`, "Undo");
+    else if (!moved.length && onConflict === "skip") toast("Nothing to do: everything was skipped");
+    else toast(`${mode === "move" ? "Moved" : "Copied"} ${plural(moved.length, "item")} to ${baseOf(dest)}${speed}${onConflict === "replace" ? `. Replaced items are in the ${BIN_NAME}.` : ""}`, "Undo");
   }
 
   /* ---------- recycle bin ---------- */
@@ -1311,6 +1427,25 @@
     showMenu(ev, items, (a) => act(a, i));
   }
 
+  /* ---------- shortcuts, eject ---------- */
+  async function makeShortcuts(i, sel) {
+    const made = [];
+    for (const e of sel) { try { made.push(await FSX.shortcut(e.path)); } catch (x) { toast(err(x)); } }
+    if (!made.length) return;
+    await refresh([...new Set(made.map(parentOf))]);
+    S.undo.push({ label: "shortcut", undo: async () => { await FSX.trash(made); await refresh(made.map(parentOf)); } });
+    if (made.length === 1) selectNew(i, made[0]);
+    toast(made.length === 1 ? `Made ${nameOf(made[0])}` : `Made ${plural(made.length, "shortcut")}`, "Undo");
+  }
+  async function ejectDrive(id) {
+    const d = FSX.drives().find((x) => x.id === id);
+    toast(`Ejecting ${d ? d.label : id}…`);
+    try { await FSX.eject(id); } catch (x) { return toast(err(x)); }
+    // leave any tab that was on the drive
+    S.tabs.forEach((t) => t.panes.forEach((p) => { if (driveOf(p.path) === driveOf(id) && p.path) p.path = ""; }));
+    setTimeout(async () => { await FSX.refreshDrives(); await load("", true).catch(() => {}); renderAll(true); toast(`${d ? d.label : id} can be safely removed`); }, 800);
+  }
+
   /* ---------- the Windows menu ---------- */
   async function windowsMenu(i, extended) {
     const p = pane(i), sel = selected(i);
@@ -1358,10 +1493,11 @@
       ? [["open", "Open", "open", "Enter"], ...(one && !dir && shell ? [["openwith", "Open with…", "app", ""]] : []), ...(dir ? [["newtab", "Open in new tab", "plus", ""], ["bookmark", "Add to bookmarks", "star", ""]] : []), "-",
         ...(arch ? [["extracthere", "Extract here", "extract", ""], ["extractfolder", `Extract to “${esc(stem)}”`, "extract", ""], ["extractto", "Extract to…", "extract", ""], "-"] : []),
         ["cut", "Cut", "cut", "Ctrl+X"], ["copy", "Copy", "copy", "Ctrl+C"], ["copyto", "Copy to…", "copy", ""], ["moveto", "Move to…", "move", ""], ["copypath", one ? "Copy path" : "Copy paths", "doc", ""], "-",
-        ["compress", "Compress to ZIP", "archive", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"], ...(dir ? [["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
+        ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
         ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"], ...more]
       : [["new", "New", "plus", "›", !p.path], ["paste", "Paste", "paste", "Ctrl+V", !p.path || (!FSX.real && !S.clip)], "-",
-        ["sizes", "Calculate folder sizes", "drive", ""], ["dupes", "Find duplicates here", "copy", ""], ["selectall", "Select all", "copy", "Ctrl+A"], ...more];
+        ["terminal", "Open in Terminal", "terminal", "", !p.path || isVirtual(p.path)], "-",
+        ["sizes", "Calculate folder sizes", "drive", ""], ["dupes", "Find duplicates here", "copy", ""], ["selectall", "Select all", "copy", "Ctrl+A"], ["invert", "Invert selection", "check", ""], ...more];
     showMenu(ev, items, (a) => (a === "new" ? showNewMenu(ev, i) : act(a, i)));
   }
   document.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu") && !e.target.closest("#viewbtn")) $("#menu").hidden = true; });
@@ -1372,7 +1508,8 @@
     ["Single pane layout", () => setLayout("single"), "l-single", "Ctrl+1"], ["Two panes layout", () => setLayout("dual"), "l-dual", "Ctrl+2"],
     ["Layout with preview", () => setLayout("preview"), "l-prev", "Ctrl+3"], ["New tab", () => addTab(pane().path), "plus", "Ctrl+T"],
     ["New folder", () => act("newfolder"), "newfolder", "Ctrl+Shift+N"], ["New text document", () => newFile(S.pane, ".txt"), "doc", ""], ["Undo", () => undo(), "back", "Ctrl+Z"],
-    [`Open the ${BIN_NAME}`, () => go(S.pane, BIN), "trash", ""], [`Empty the ${BIN_NAME}`, async () => { await load(BIN, true).catch(() => []); const l = cache.get(BIN) || []; if (!l.length) return toast(`The ${BIN_NAME} is already empty`); binPurge(S.pane, l, true); }, "trash", ""],
+    [`Open the ${BIN_NAME}`, () => go(S.pane, BIN), "trash", ""], ["Recent files", () => go(S.pane, RECENT), "clock", ""],
+    ["Open in Terminal", () => act("terminal"), "terminal", ""], ["Invert selection", () => act("invert"), "check", ""], ["Create shortcut", () => act("shortcut"), "link", ""], [`Empty the ${BIN_NAME}`, async () => { await load(BIN, true).catch(() => []); const l = cache.get(BIN) || []; if (!l.length) return toast(`The ${BIN_NAME} is already empty`); binPurge(S.pane, l, true); }, "trash", ""],
     ["Show or hide hidden files", () => toggleHidden(), "info", "Ctrl+H"], ["Calculate folder sizes", () => act("sizes"), "drive", ""],
     ["Find duplicate files in this folder", () => act("dupes"), "copy", ""], ["Rebuild the search index", () => { FSX.reindex(); toast("Rebuilding the search index in the background"); }, "search", ""],
     ["Settings", () => openSettings(), "gear", "Ctrl+,"],
@@ -1399,7 +1536,7 @@
     const acts = ACTIONS.filter((a) => !ql || a[0].toLowerCase().includes(ql));
     palItems = [];
     const ul = $("#pal-list"); ul.innerHTML = "";
-    const first = ql.split(/\s+/)[0] || "";
+    const first = ql.split(/\s+/).find((w) => !w.includes(":")) || "";
     const mark = (name) => { if (!first) return esc(name); const at = name.toLowerCase().indexOf(first); return at < 0 ? esc(name) : esc(name.slice(0, at)) + "<mark>" + esc(name.slice(at, at + first.length)) + "</mark>" + esc(name.slice(at + first.length)); };
     const addLi = (html) => {
       const li = el("li", "", html); li.setAttribute("role", "option");
@@ -1408,6 +1545,12 @@
       li.onclick = () => { palSel = n; runPal(); };
       ul.appendChild(li); return li;
     };
+    if (!ql) {
+      ul.appendChild(el("li", "grp", "Search filters (combine them with words)"));
+      [["type:image", "Photos and pictures"], ["type:video", "Videos"], ["ext:pdf", "Files ending in .pdf"], ["size:>1gb", "Bigger than 1 GB"], ["modified:week", "Changed in the last 7 days"], ["type:folder", "Only folders"]].forEach(([f, d]) => {
+        palItems.push({ keep: true, run: () => { const inp = $("#pal-input"); inp.value = (inp.value.trim() + " " + f + " ").trimStart(); inp.focus(); searchPalette(inp.value); }, li: addLi(`${icon("filter")}<span class="t"><code>${f}</code></span><span class="w">${d}</span>`) });
+      });
+    }
     if (res.hits.length) {
       ul.appendChild(el("li", "grp", "Files and folders"));
       res.hits.forEach((f) => palItems.push({ run: () => reveal(f), li: addLi(`${icon(f.dir ? "folder" : kind(f).icon, f.dir ? "i dir" : "i")}<span class="t">${mark(f.name)}</span><span class="w">${esc(f.parent)}</span>`) }));
@@ -1421,7 +1564,7 @@
     palSel = 0; drawPalSel();
   }
   function drawPalSel() { palItems.forEach((it, n) => { it.li.setAttribute("aria-selected", n === palSel); if (n === palSel) it.li.scrollIntoView({ block: "nearest" }); }); }
-  function runPal() { const it = palItems[palSel]; if (!it) return; closeScrim("#pal-scrim"); it.run(); }
+  function runPal() { const it = palItems[palSel]; if (!it) return; if (!it.keep) closeScrim("#pal-scrim"); it.run(); }
   async function reveal(f) {
     if (f.dir) return go(S.pane, f.path);
     await go(S.pane, f.parent);
@@ -1532,7 +1675,7 @@
     h += row("Update automatically", "Install new versions when Slate starts.", sw("auto", auto, "Update automatically", !FSX.real));
     h += row("Version", ver ? `Slate ${esc(ver)}` : "", `<button class="btn" data-run="check">Check for updates</button>`);
     h += `</section><section><h3>Browsing</h3>`;
-    h += row("When Slate opens", "", sel("startIn", pref("startIn"), "When Slate opens", [["last", "Reopen my last tabs"], ["home", "Home folder"], ["downloads", "Downloads"], ["thispc", "This PC"]]));
+    h += row("When Slate opens", "", sel("startIn", pref("startIn"), "When Slate opens", [["last", "Reopen my last tabs"], ["recent", "Recent files"], ["home", "Home folder"], ["downloads", "Downloads"], ["thispc", "This PC"]]));
     h += row("Open items with", "", seg("singleClick", pref("singleClick") ? "1" : "0", "Open items with", [["0", "Double-click"], ["1", "Single click"]]));
     h += row("Show hidden files", "Also Ctrl+H.", sw("hidden", showHidden, "Show hidden files"));
     h += row("Show file extensions", "When off, extensions of common file types are hidden, as in Explorer.", sw("exts", pref("exts"), "Show file extensions"));

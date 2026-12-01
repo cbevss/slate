@@ -74,7 +74,10 @@ impl Transfers {
         }
     }
 
-    pub fn start(self: &Arc<Self>, app: AppHandle, mode: String, sources: Vec<String>, dest: String) -> Result<u64, String> {
+    /// `on_conflict` decides what happens when an item of the same name is
+    /// already there: "keep" (both, the new one renamed "x (2)"), "skip", or
+    /// "replace" (the old one goes to the Recycle Bin; folders merge).
+    pub fn start(self: &Arc<Self>, app: AppHandle, mode: String, sources: Vec<String>, dest: String, on_conflict: Conflict) -> Result<u64, String> {
         let dest_dir = os_path(&dest);
         if !dest_dir.is_dir() {
             return Err(format!("{dest} isn't a folder you can copy into."));
@@ -91,7 +94,7 @@ impl Transfers {
         self.ctl.lock().unwrap().insert(id, ctl.clone());
         let me = self.clone();
         std::thread::spawn(move || {
-            let p = run(&app, id, &ctl, mode == "move", &sources, &dest_dir);
+            let p = run(&app, id, &ctl, mode == "move", &sources, &dest_dir, on_conflict);
             let _ = app.emit("transfer", p);
             me.ctl.lock().unwrap().remove(&id);
         });
@@ -109,8 +112,39 @@ fn wait_if_paused(ctl: &Ctl) -> bool {
     !ctl.cancel.load(Ordering::Relaxed)
 }
 
-fn run(app: &AppHandle, id: u64, ctl: &Arc<Ctl>, is_move: bool, sources: &[String], dest: &Path) -> Progress {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Conflict {
+    Keep,
+    Skip,
+    Replace,
+}
+
+impl Conflict {
+    pub fn parse(s: Option<&str>) -> Conflict {
+        match s {
+            Some("skip") => Conflict::Skip,
+            Some("replace") => Conflict::Replace,
+            _ => Conflict::Keep,
+        }
+    }
+}
+
+/// Send an existing item to the Recycle Bin so a replace can be undone.
+fn retire(p: &Path, errors: &mut Vec<String>) -> bool {
+    match trash::delete(p) {
+        Ok(()) => true,
+        Err(e) => {
+            errors.push(format!("Couldn't replace {}: {e}", p.display()));
+            false
+        }
+    }
+}
+
+fn run(app: &AppHandle, id: u64, ctl: &Arc<Ctl>, is_move: bool, sources: &[String], dest: &Path, on_conflict: Conflict) -> Progress {
     let mut items: Vec<Moved> = Vec::new();
+    // files written into folders that already existed (a merge): on cancel,
+    // only these are removed, never the folder you already had
+    let mut merged: Vec<PathBuf> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut jobs: Vec<Job> = Vec::new();
     let mut dirs_to_make: Vec<PathBuf> = Vec::new();
@@ -126,7 +160,52 @@ fn run(app: &AppHandle, id: u64, ctl: &Arc<Ctl>, is_move: bool, sources: &[Strin
         if is_move && src.parent() == Some(dest) {
             continue; // already there
         }
-        let target = unique_child(dest, &name, md.is_dir());
+        let plain = dest.join(&name);
+        let exists = fs::symlink_metadata(&plain).ok();
+        let same = exists.is_some() && src.parent() == Some(dest);
+        let mut merge = false;
+        let target = match (&exists, on_conflict) {
+            (None, _) => plain,
+            // copying into its own folder always makes "x (2)", like Explorer's "- Copy"
+            (Some(_), _) if same => unique_child(dest, &name, md.is_dir()),
+            (Some(_), Conflict::Keep) => unique_child(dest, &name, md.is_dir()),
+            (Some(_), Conflict::Skip) => continue,
+            (Some(old), Conflict::Replace) => {
+                if old.is_dir() && md.is_dir() {
+                    merge = true;
+                } else if !retire(&plain, &mut errors) {
+                    continue;
+                }
+                plain
+            }
+        };
+        if merge {
+            // copy the folder's contents into the existing folder, replacing clashes
+            for e in jwalk::WalkDir::new(&src).skip_hidden(false).follow_links(false).into_iter().flatten() {
+                let rel = match e.path().strip_prefix(&src) { Ok(r) => r.to_path_buf(), Err(_) => continue };
+                if rel.as_os_str().is_empty() {
+                    continue;
+                }
+                let out = target.join(&rel);
+                if e.file_type().is_dir() {
+                    if out.is_file() && !retire(&out, &mut errors) {
+                        continue;
+                    }
+                    dirs_to_make.push(out);
+                } else if let Ok(m) = e.metadata() {
+                    if fs::symlink_metadata(&out).is_ok() && !retire(&out, &mut errors) {
+                        continue;
+                    }
+                    items.push(Moved { from: ui_path(&e.path()), to: ui_path(&out) });
+                    merged.push(out.clone());
+                    jobs.push(Job { src: e.path(), dst: out, size: m.len() });
+                }
+            }
+            if is_move {
+                move_cleanup.push(src);
+            }
+            continue;
+        }
         // Same volume: a move is just a rename.
         if is_move && fs::rename(&src, &target).is_ok() {
             items.push(Moved { from: ui_path(&src), to: ui_path(&target) });
@@ -233,6 +312,12 @@ fn run(app: &AppHandle, id: u64, ctl: &Arc<Ctl>, is_move: bool, sources: &[Strin
         // leave nothing half-done: remove what this transfer created
         for it in &items {
             let p = os_path(&it.to);
+            if merged.contains(&p) {
+                if os_path(&it.from).exists() {
+                    let _ = fs::remove_file(&p);
+                }
+                continue;
+            }
             if !is_move || p.exists() && os_path(&it.from).exists() {
                 let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
             }
@@ -302,4 +387,37 @@ fn copy_large(j: &Job, ctl: &Ctl, done: &AtomicU64) -> std::io::Result<()> {
     }
     let _ = fs::set_permissions(&j.dst, md.permissions());
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Clash {
+    pub name: String,
+    pub dir: bool,
+    /// the item being copied
+    pub size: u64,
+    pub mtime: Option<u64>,
+    /// the one already there
+    pub old_dir: bool,
+    pub old_size: u64,
+    pub old_mtime: Option<u64>,
+}
+
+fn ms(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+}
+
+/// Which of `sources` already have a namesake in `dest`.
+pub fn clashes(sources: &[String], dest: &str) -> Vec<Clash> {
+    let dest = os_path(dest);
+    let mut out = vec![];
+    for s in sources {
+        let src = os_path(s);
+        if src.parent() == Some(dest.as_path()) {
+            continue;
+        }
+        let Some(name) = src.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+        let (Ok(a), Ok(b)) = (fs::metadata(&src), fs::metadata(dest.join(&name))) else { continue };
+        out.push(Clash { name, dir: a.is_dir(), size: a.len(), mtime: ms(a.modified()), old_dir: b.is_dir(), old_size: b.len(), old_mtime: ms(b.modified()) });
+    }
+    out
 }

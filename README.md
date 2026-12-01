@@ -21,16 +21,22 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 
 **Everyday Explorer features**
 - Tabs, back/forward/up, a clickable breadcrumb (Ctrl+L to type a path) and a sidebar with Quick access, bookmarks and drives.
+- Folders update by themselves when files change, whichever app changed them.
+- **Recent**: the files you opened or changed lately, wherever they are.
 - Details view with sortable columns. Slate remembers how you sort (Modified, newest first, say) across folders and restarts. Multi-select with Ctrl, Shift and type-to-select.
 - Copy, cut, paste, drag and drop, Copy to… and Move to…. On Windows, copy and paste and drag and drop work with every other app: copy in Slate and paste into Explorer, Discord or an email, or drag files between Slate and any app. Pasting a screenshot or copied text into a folder saves it as a file.
 - Rename (F2), new folder (Ctrl+Shift+N), delete to the Recycle Bin or Trash, and permanent delete (Shift+Del).
-- Open with the default app or **Open with…** any app, a preview panel and a hidden-files toggle (Ctrl+H).
+- Open with the default app or **Open with…** any app, and a hidden-files toggle (Ctrl+H).
+- A preview panel (Ctrl+3) that shows the file itself: photos, video and audio you can play, PDFs, and the start of text and code files. On Windows, anything else Windows can draw a thumbnail for (HEIC, Office files…).
+- When a copy or move hits a file that's already there: **Replace** (the old one goes to the Recycle Bin, folders merge), **Skip**, or **Keep both**, with sizes and dates side by side.
+- **Eject** USB drives from the sidebar, **Open in Terminal**, **Create shortcut** and **Invert selection** from the right-click menu.
 - The full Windows right-click menu: **Show more options** (Shift+F10, or Shift+right-click) adds everything other apps put there, such as 7-Zip, Send to, Share and Scan. **Properties** (Alt+Enter) opens the Windows Properties window.
 - **New** from the right-click menu: a folder, a text document, or any file type Windows offers (Word, Excel and so on). On Linux, your Templates folder.
 - The **Recycle Bin** (Trash on Linux) in the sidebar: see what you deleted and where it came from, then restore items or delete them for good.
 
 **Faster where it matters**
-- **Instant search (Ctrl+K).** At startup Slate builds an in-memory index of every filename (all drives on Windows; your home folder and mounted media on Linux), so results appear as you type, usually in a few milliseconds.
+- **Instant search (Ctrl+K)** with filters you can combine with words: `type:image`, `type:video`, `type:folder`, `ext:pdf`, `size:>1gb`, `size:<10mb`, `modified:today` or `modified:week`.
+- **Search index.** At startup Slate builds an in-memory index of every filename (all drives on Windows; your home folder and mounted media on Linux), so results appear as you type, usually in a few milliseconds.
 - **Copy engine.**
   - Moves on the same drive are a rename, so they finish instantly.
   - Small files copy in parallel on 8 workers using the OS's native copy (CopyFileExW on Windows; `copy_file_range` on Linux, which makes instant reflink copies on Fedora's default btrfs).
@@ -130,6 +136,7 @@ src-tauri/
   src/shell.rs     clipboard, drag to other apps, the Windows menu, Properties
   src/archive.rs   extract and compress
   src/extras.rs    Recycle Bin and the New menu
+  src/more.rs      live folder updates, Recent, eject, terminal, shortcuts, text previews
   src/picker.rs    serves Open/Save requests from the dialog component
 dialog/      experimental Windows Open/Save dialog component (Rust COM DLL)
 DESIGN.md    the visual system (colours, type, spacing, motion, components)

@@ -286,7 +286,7 @@ pub fn unique(dir: &Path, name: &str, is_file: bool) -> PathBuf {
 // ---------- time ----------
 
 /// Seconds east of UTC right now, for ZIP's local-time stamps.
-fn local_offset() -> i64 {
+pub fn local_offset() -> i64 {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::Foundation::FILETIME;

@@ -3,6 +3,7 @@ mod fsops;
 mod icons;
 mod index;
 mod archive;
+mod more;
 mod extras;
 mod picker;
 mod shell;
@@ -148,8 +149,43 @@ fn reindex(state: State<'_, App>) {
 }
 
 #[tauri::command]
-fn start_transfer(app: tauri::AppHandle, state: State<'_, App>, mode: String, sources: Vec<String>, dest: String) -> Result<u64, String> {
-    state.transfers.start(app, mode, sources, dest)
+fn start_transfer(app: tauri::AppHandle, state: State<'_, App>, mode: String, sources: Vec<String>, dest: String, on_conflict: Option<String>) -> Result<u64, String> {
+    state.transfers.start(app, mode, sources, dest, transfer::Conflict::parse(on_conflict.as_deref()))
+}
+
+#[tauri::command]
+async fn clashes(sources: Vec<String>, dest: String) -> Result<Vec<transfer::Clash>, String> {
+    blocking(move || transfer::clashes(&sources, &dest)).await
+}
+
+#[tauri::command]
+fn watch(paths: Vec<String>) {
+    more::watch(&paths)
+}
+
+#[tauri::command]
+async fn recent_files() -> Result<Vec<more::Recent>, String> {
+    blocking(|| more::recent(120)).await
+}
+
+#[tauri::command]
+async fn eject(drive: String) -> Result<(), String> {
+    blocking(move || more::eject(&drive)).await?
+}
+
+#[tauri::command]
+fn open_terminal(dir: String) -> Result<(), String> {
+    more::terminal(&dir)
+}
+
+#[tauri::command]
+async fn create_shortcut(path: String) -> Result<String, String> {
+    blocking(move || more::create_shortcut(&path)).await?
+}
+
+#[tauri::command]
+async fn read_text(path: String, max: usize) -> Result<more::Text, String> {
+    blocking(move || more::read_text(&path, max)).await?
 }
 
 #[tauri::command]
@@ -386,6 +422,7 @@ pub fn run() {
                     let _ = w.set_focus();
                 }
             }
+            more::start(app.handle().clone());
             #[cfg(windows)]
             {
                 picker::serve(app.handle().clone());
@@ -401,7 +438,8 @@ pub fn run() {
             auto_update_enabled, set_auto_update, check_updates, file_icons, thumbnails, path_kind,
             picker_request, picker_done, picker_enabled, set_picker,
             clip_set, clip_get, clip_save, key_state, drag_out, shell_menu, properties, open_with,
-            archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file
+            archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file,
+            clashes, watch, recent_files, eject, open_terminal, create_shortcut, read_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running Slate");

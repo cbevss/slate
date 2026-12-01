@@ -40,6 +40,7 @@
       home: () => (places.find((p) => p.label === "Home") || {}).path || (drives[0] || {}).id || "",
       async list(path) {
         if (path === "") return drives.map((d) => ({ name: d.label, dir: true, drive: d, path: d.id, size: 0, mtime: null }));
+        if (path === "::recent") return (await invoke("recent_files")).map((r) => ({ name: r.name, dir: false, path: r.path, size: r.size, mtime: r.used, from: r.from, recent: true, hidden: false }));
         if (path === BIN) return (await invoke("bin_list")).map((b) => ({ name: b.name, dir: b.dir, path: b.key, size: b.size, mtime: b.deleted, from: b.from, bin: true, hidden: false }));
         return invoke("list_dir", { path });
       },
@@ -91,10 +92,18 @@
       binPurge: (keys) => invoke("bin_purge", { keys }),
       newTypes: () => invoke("new_types"),
       newFile: (dir, ext) => invoke("new_file", { dir, ext }),
-      async transfer(mode, sources, dest, onProgress) {
+      clashes: (sources, dest) => invoke("clashes", { sources, dest }),
+      watch: (paths) => invoke("watch", { paths }),
+      onChanged: (cb) => T.event.listen("fs-changed", (ev) => cb(ev.payload)),
+      eject: (drive) => invoke("eject", { drive }),
+      terminal: (dir) => invoke("open_terminal", { dir }),
+      shortcut: (path) => invoke("create_shortcut", { path }),
+      readText: (path, max) => invoke("read_text", { path, max }),
+      assetUrl: (path) => (T.core.convertFileSrc ? T.core.convertFileSrc(path) : null),
+      async transfer(mode, sources, dest, onProgress, onConflict) {
         let resolve;
         const done = new Promise((r) => (resolve = r));
-        const id = await invoke("start_transfer", { mode, sources, dest });
+        const id = await invoke("start_transfer", { mode, sources, dest, onConflict: onConflict || null });
         listeners.set(id, (p) => {
           onProgress(p);
           if (p.state !== "running" && p.state !== "paused") { listeners.delete(id); resolve(p); }
@@ -121,6 +130,7 @@
     places: () => [["Home", F.home, "home"], ["Desktop", F.home + "\\Desktop", "desktop"], ["Documents", F.home + "\\Documents", "doc"], ["Downloads", F.home + "\\Downloads", "download"], ["Pictures", F.home + "\\Pictures", "image"], ["Music", F.home + "\\Music", "audio"]].map(([label, path, icon]) => ({ label, path, icon })),
     home: () => F.home,
     async list(path) {
+      if (path === "::recent") { const all = []; F.walk((n, p, parent) => { if (!n.dir) all.push({ name: n.name, dir: false, path: p, size: n.size, mtime: n.mtime, from: parent, recent: true, hidden: false }); }); return all.sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).slice(0, 40); }
       if (path === "::bin") return trashBin.map((t) => ({ name: t.e.name, dir: !!t.e.dir, path: "bin:" + t.p, size: t.e.dir ? 0 : t.e.size, mtime: t.at, from: t.p.slice(0, t.p.lastIndexOf("\\")), bin: true, hidden: false }));
       const l = F.list(path);
       if (!l) throw new Error(`${path} no longer exists.`);
@@ -226,6 +236,21 @@
       return out;
     },
     async binPurge(keys) { const before = trashBin.length; for (let i = trashBin.length - 1; i >= 0; i--) if (!keys.length || keys.includes("bin:" + trashBin[i].p)) trashBin.splice(i, 1); return before - trashBin.length; },
+    async clashes(sources, dest) {
+      const names = new Map((F.list(dest) || []).map((e) => [e.name, e]));
+      return sources.filter((p) => p.slice(0, p.lastIndexOf("\\")) !== dest).map((p) => { const n = p.slice(p.lastIndexOf("\\") + 1); const o = names.get(n); const e = (F.list(p.slice(0, p.lastIndexOf("\\"))) || []).find((x) => x.path === p); return o && e ? { name: n, dir: !!e.dir, size: e.size || 0, mtime: e.mtime, old_dir: !!o.dir, old_size: o.size || 0, old_mtime: o.mtime } : null; }).filter(Boolean);
+    },
+    async watch() {},
+    onChanged() {},
+    async eject() { throw new Error("Install the Slate app to eject drives."); },
+    async terminal() { throw new Error("Install the Slate app to open a terminal."); },
+    async shortcut(path) {
+      const dir = path.slice(0, path.lastIndexOf("\\")), n = path.slice(path.lastIndexOf("\\") + 1).replace(/[.][^.]+$/, "");
+      F.insert(dir, { name: `${n} - Shortcut.lnk`, dir: false, size: 1024, mtime: Date.now() });
+      return `${dir}\\${n} - Shortcut.lnk`;
+    },
+    async readText(path) { return wait({ text: `Sample preview of ${path.slice(path.lastIndexOf("\\") + 1)}\n\nIn the Slate app this shows the start of the real file.`, truncated: false, binary: false }, 30); },
+    assetUrl: () => null,
     async newTypes() { return [{ ext: ".bmp", name: "Bitmap image" }, { ext: ".docx", name: "Microsoft Word Document" }, { ext: ".xlsx", name: "Microsoft Excel Worksheet" }, { ext: ".txt", name: "Text Document" }]; },
     async newFile(dir, ext) {
       const t = (await this.newTypes()).find((x) => x.ext === ext);
@@ -234,7 +259,7 @@
       F.insert(dir, { name, dir: false, size: 0, mtime: Date.now() });
       return dir + "\\" + name;
     },
-    async transfer(mode, sources, dest, onProgress) {
+    async transfer(mode, sources, dest, onProgress, onConflict) {
       const items = sources.map((p) => ({ p, e: (F.list(p.slice(0, p.lastIndexOf("\\"))) || []).find((x) => x.path === p) })).filter((x) => x.e);
       const total = items.reduce((a, x) => a + (x.e.dir ? F.size(x.p) : x.e.size), 0);
       const same = mode === "move" && items.every((x) => x.p.split("\\")[0] === dest.split("\\")[0]);
@@ -245,6 +270,9 @@
         const names = new Set((F.list(dest) || []).map((e) => e.name));
         items.forEach(({ p, e }) => {
           if (mode === "move" && p.slice(0, p.lastIndexOf("\\")) === dest) return;
+          const own = p.slice(0, p.lastIndexOf("\\")) === dest;
+          if (!own && names.has(e.name) && onConflict === "skip") return;
+          if (!own && names.has(e.name) && onConflict === "replace") { F.remove(dest + "\\" + e.name); names.delete(e.name); }
           let name = e.name, n = 2;
           while (names.has(name)) { const d = e.name.lastIndexOf("."); name = d > 0 && !e.dir ? `${e.name.slice(0, d)} (${n})${e.name.slice(d)}` : `${e.name} (${n})`; n++; }
           names.add(name);

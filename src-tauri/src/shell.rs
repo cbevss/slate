@@ -418,6 +418,34 @@ mod imp {
         }
     }
 
+    /// Run a shell verb ("eject", say) on one item, as Explorer's menu would.
+    pub fn invoke_verb(path: &std::path::Path, verb: &str) -> Result<(), String> {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let r = (|| unsafe {
+            let ids = pidls(&[path.to_string_lossy().into_owned()])?;
+            let parent: IShellFolder = SHBindToParent(ids.0[0], None).map_err(|e| e.to_string())?;
+            let kid = [ILFindLastID(ids.0[0]) as *const ITEMIDLIST];
+            let cm: IContextMenu = parent.GetUIObjectOf(HWND::default(), &kid, None).map_err(|e| e.to_string())?;
+            let menu = CreatePopupMenu().map_err(|e| e.to_string())?;
+            let _ = cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+            let v = std::ffi::CString::new(verb).unwrap();
+            let info = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                lpVerb: PCSTR(v.as_ptr() as *const u8),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            let r = cm.InvokeCommand(&info).map_err(|e| e.message());
+            let _ = DestroyMenu(menu);
+            r
+        })();
+        if init {
+            unsafe { CoUninitialize() };
+        }
+        r
+    }
+
     pub fn hwnd_of(w: &tauri::WebviewWindow) -> Result<HWND, String> {
         w.hwnd().map(|h| HWND(h.0 as *mut _)).map_err(|e| e.to_string())
     }
