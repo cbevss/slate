@@ -25,7 +25,7 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - **Recent**: the files you opened or changed lately, wherever they are.
 - **Group by** type, date, size or name, an optional **Date created** column and **item check boxes** (all in the View menu).
 - File details in the preview panel: dimensions, length, date taken, camera, authors, pages and more (Windows).
-- Network shares (`\server\share`), mapped network drives in the drive list, and **Map / Disconnect network drive** (right-click This PC). Right-click a drive to rename, clean up or format it.
+- Network shares (`\\server\share`), mapped network drives in the drive list, and **Map / Disconnect network drive** (right-click This PC). Right-click a drive to rename, clean up or format it.
 - Details view with sortable columns. Slate remembers how you sort (Modified, newest first, say) across folders and restarts. Multi-select with Ctrl, Shift and type-to-select.
 - Copy, cut, paste, drag and drop, Copy to… and Move to…. On Windows, copy and paste and drag and drop work with every other app: copy in Slate and paste into Explorer, Discord or an email, or drag files between Slate and any app. Pasting a screenshot or copied text into a folder saves it as a file.
 - Rename (F2), new folder (Ctrl+Shift+N), delete to the Recycle Bin or Trash, and permanent delete (Shift+Del).
