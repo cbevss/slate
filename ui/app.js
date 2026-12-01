@@ -68,7 +68,7 @@
     if (diff === 1) return `Yesterday ${hm}`;
     return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`;
   }
-  const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
+  const plural = (n, w, many) => `${n.toLocaleString()} ${n === 1 ? w : many || w + "s"}`;
 
   const KINDS = {
     pdf: ["PDF document", "doc"], docx: ["Word document", "doc"], doc: ["Word document", "doc"], odt: ["Document", "doc"], txt: ["Text", "doc"], md: ["Markdown", "doc"], rtf: ["Document", "doc"],
@@ -202,8 +202,12 @@
 
   /* ---------- paths (Windows "C:\a\b" or Linux "/a/b"; "" is This PC) ---------- */
   const WIN = FSX.platform === "windows";
-  function split(p) { if (!p) return []; if (WIN) return p.split("\\").filter(Boolean); return p === "/" ? ["/"] : ["/", ...p.split("/").filter(Boolean)]; }
-  function join(parts) { if (!parts.length) return ""; if (WIN) return parts.join("\\"); return parts.length === 1 ? "/" : "/" + parts.slice(1).join("/"); }
+  const BIN = "::bin", isBin = (p) => p === BIN;
+  const BIN_NAME = FSX.platform === "windows" ? "Recycle Bin" : "Trash";
+  const ARCH = /[.](zip|7z|rar|tar|tgz|txz|tbz2?|tzst|gz|xz|bz2|zst)$/i;
+  const isArchive = (e) => !!e && !e.dir && !e.bin && ARCH.test(e.name);
+  function split(p) { if (!p) return []; if (p === BIN) return [BIN]; if (WIN) return p.split("\\").filter(Boolean); return p === "/" ? ["/"] : ["/", ...p.split("/").filter(Boolean)]; }
+  function join(parts) { if (!parts.length) return ""; if (parts[0] === BIN) return BIN; if (WIN) return parts.join("\\"); return parts.length === 1 ? "/" : "/" + parts.slice(1).join("/"); }
   const parentOf = (p) => { const s = split(p); return s.length <= 1 ? "" : join(s.slice(0, -1)); };
   const child = (dir, name) => (WIN ? dir + "\\" + name : dir === "/" ? "/" + name : dir + "/" + name);
   const nameOf = (p) => { const s = split(p); return s[s.length - 1] || ""; };
@@ -213,6 +217,7 @@
   }
   function baseOf(p) {
     if (p === "") return "This PC";
+    if (p === BIN) return BIN_NAME;
     const d = FSX.drives().find((x) => x.id === p);
     if (d) return d.label;
     return nameOf(p);
@@ -233,7 +238,9 @@
   /* ---------- state ---------- */
   let uid = 0;
   const HOME = FSX.home();
-  const newPane = (path) => ({ path, back: [], fwd: [], sel: new Set(), cursor: null, anchor: null, sort: { key: "name", dir: 1 }, filters: {} });
+  // the sort you pick (Modified, newest first, say) sticks across folders and restarts
+  const savedSort = () => { const v = store.get("sort", null); return v && ["name", "mtime", "type", "size"].includes(v.key) && (v.dir === 1 || v.dir === -1) ? v : { key: "name", dir: 1 }; };
+  const newPane = (path) => ({ path, back: [], fwd: [], sel: new Set(), cursor: null, anchor: null, sort: { ...savedSort() }, filters: {} });
   const newTab = (path, pathB) => ({ id: ++uid, panes: [newPane(path), newPane(pathB || path)] });
   const firstPlace = (label) => (FSX.places().find((p) => p.label === label) || {}).path;
   const savedTabs = store.get("tabs", null);
@@ -352,6 +359,7 @@
       const c = el("button", "crumb", esc(label));
       if (i === crumbs.length - 1) c.setAttribute("aria-current", "page");
       c.onclick = () => go(S.pane, path);
+      c.dataset.path = path;
       c.ondragover = (e) => { if (path) { e.preventDefault(); c.classList.add("drop"); } };
       c.ondragleave = () => c.classList.remove("drop");
       c.ondrop = (e) => { c.classList.remove("drop"); onDrop(e, path); };
@@ -445,6 +453,7 @@
     marks.forEach(([l, p]) => (h += nav(l, p, "star", "", true)));
     h += `<h2>Drives</h2>`;
     h += nav("This PC", "", "pc");
+    h += nav(BIN_NAME, BIN, "trash");
     FSX.drives().forEach((d) => {
       const used = d.total ? 1 - d.free / d.total : 0;
       h += `<button class="nav drive" data-path="${esc(d.id)}"${cur === d.id ? ' aria-current="true"' : ""}><span class="top">${icon(d.icon)}<span>${esc(d.label)}</span><small class="num">${fmtSize(d.free)} free</small></span><span class="track"><i style="width:${(used * 100).toFixed(1)}%"></i></span></button>`;
@@ -463,7 +472,8 @@
   }
 
   /* ---------- file pane ---------- */
-  const COLS = [["name", "Name", ""], ["mtime", "Modified", "c-mod"], ["type", "Type", "c-type"], ["size", "Size", "r"]];
+  const FILE_COLS = [["name", "Name", ""], ["mtime", "Modified", "c-mod"], ["type", "Type", "c-type"], ["size", "Size", "r"]];
+  const BIN_COLS = [["name", "Name", ""], ["mtime", "Deleted", "c-mod"], ["type", "Original location", "c-type"], ["size", "Size", "r"]];
   const paneBox = (i) => (i === 0 ? $("#pane-a") : $("#pane-b"));
   function renderPane(i, animateRows = false) {
     const box = paneBox(i);
@@ -472,7 +482,10 @@
     const list = entries(p);
     const old = box.querySelector(".list");
     const prevScroll = old ? old.scrollTop : 0;
-    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
+    const bin = isBin(p.path);
+    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : bin ? "trash" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
+    if (bin && !PICK) h += `<div class="binbar">${icon("trash")}<span>${list.length ? `${plural(list.length, "item")} you can restore` : `Nothing in the ${BIN_NAME}`}</span><button class="btn sm" data-binall="restore"${list.length ? "" : " disabled"}>${icon("restore")}Restore all</button><button class="btn sm" data-binall="empty"${list.length ? "" : " disabled"}>${icon("trash")}Empty ${BIN_NAME}</button></div>`;
+    const COLS = bin ? BIN_COLS : FILE_COLS;
     const fOn = (k) => (k === "name" ? (p.filters.name && p.filters.name.size) || p.filters.text : p.filters[k] && p.filters[k].size);
     h += `<div class="cols">${COLS.map(([k, label, cls]) => `<div class="${cls}"><button data-sort="${k}"${p.sort.key === k ? ` aria-sort="${p.sort.dir > 0 ? "ascending" : "descending"}"` : ""}>${label}${p.sort.key === k ? icon("up") : ""}</button><button class="fbtn${fOn(k) ? " on" : ""}" data-filter="${k}" aria-label="Filter by ${label.toLowerCase()}" aria-haspopup="menu" title="Filter by ${label.toLowerCase()}">${icon(fOn(k) ? "filter" : "sort")}</button></div>`).join("")}</div>`;
     if (filterOn(p)) {
@@ -486,22 +499,24 @@
     h += `<div class="list${grid ? " grid v-" + view : ""}" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="${esc(baseOf(p.path))}">`;
     if (!list.length) h += filterOn(p)
       ? `<div class="empty"><div><b>Nothing matches these filters</b>${plural(baseList(p).length, "item")} here are hidden by the filters above.</div></div>`
+      : bin ? `<div class="empty"><div><b>The ${BIN_NAME} is empty</b>Things you delete wait here until you empty it.</div></div>`
       : `<div class="empty"><div><b>This folder is empty</b>${PICK ? "Choose another folder." : "Drop files here, or press Ctrl+Shift+N to make a new folder."}</div></div>`;
     // render in one string; rows beyond the first screen skip the entrance animation
     const rows = [];
+    const drag = FSX.nativeDrag || bin ? "false" : "true";
     for (let n = 0; n < list.length; n++) {
-      const e = list[n], k = kind(e);
+      const e = list[n], k = kind(e), typeText = bin ? esc(e.from || "") : k.label;
       const sel = p.sel.has(e.path);
       const cut = S.clip && S.clip.mode === "cut" && S.clip.paths.includes(e.path);
       const sz = e.drive ? `${fmtSize(e.drive.free)} free` : e.dir ? (sizes.has(e.path) ? fmtSize(sizes.get(e.path)) : e.items != null ? plural(e.items, "item") : "") : fmtSize(e.size);
       const anim = animateRows && n < 24;
       if (grid) {
         const cls = `row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}`;
-        const meta = view === "tiles" ? `<div class="meta"><span class="sub">${k.label}</span><span class="sub num">${sz}</span></div>` : "";
-        rows.push(`<div class="${cls}" role="option" aria-selected="${sel}" draggable="true" data-path="${esc(e.path)}" title="${esc(e.name)}"${anim ? ` style="animation-delay:${n * 10}ms"` : ""}><div class="nm"><div class="th">${tileArt(e, view)}</div><span>${esc(shownName(e))}</span></div>${meta}</div>`);
+        const meta = view === "tiles" ? `<div class="meta"><span class="sub">${typeText}</span><span class="sub num">${sz}</span></div>` : "";
+        rows.push(`<div class="${cls}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}" title="${esc(e.name)}"${anim ? ` style="animation-delay:${n * 10}ms"` : ""}><div class="nm"><div class="th">${tileArt(e, view)}</div><span>${esc(shownName(e))}</span></div>${meta}</div>`);
         continue;
       }
-      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="true" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${fileIcon(e)}<span>${esc(shownName(e))}</span></div><span class="sub c-mod num">${fmtDate(e.mtime)}</span><span class="sub c-type">${k.label}</span><span class="sub r num">${sz}</span></div>`);
+      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${fileIcon(e)}<span>${esc(shownName(e))}</span></div><span class="sub c-mod num">${fmtDate(e.mtime)}</span><span class="sub c-type" title="${typeText}">${typeText}</span><span class="sub r num">${sz}</span></div>`);
     }
     h += rows.join("") + `</div>`;
     box.innerHTML = h;
@@ -510,9 +525,11 @@
     box.querySelectorAll("[data-sort]").forEach((b) => (b.onclick = () => {
       const k = b.dataset.sort;
       p.sort = p.sort.key === k ? { key: k, dir: -p.sort.dir } : { key: k, dir: k === "name" || k === "type" ? 1 : -1 };
+      store.set("sort", p.sort);
       renderPane(i);
     }));
     box.querySelectorAll("[data-filter]").forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); showFilterMenu(b, b.dataset.filter, i); }));
+    box.querySelectorAll("[data-binall]").forEach((b) => (b.onclick = () => act(b.dataset.binall === "empty" ? "empty" : "restoreall", i)));
     box.querySelectorAll("[data-unfilter]").forEach((b) => (b.onclick = () => {
       const c = b.dataset.unfilter;
       if (c === "all") p.filters = {}; else if (c === "text") p.filters.text = ""; else delete p.filters[c];
@@ -544,6 +561,7 @@
     lst.addEventListener("contextmenu", (ev) => onContext(ev, i));
     lst.addEventListener("focus", () => { if (S.pane !== i) { S.pane = i; renderChrome(); markFocus(); } });
     lst.addEventListener("dragstart", (ev) => onDragStart(ev, i));
+    lst.addEventListener("mousedown", (ev) => nativeDragArm(ev, i));
     lst.addEventListener("dragover", (ev) => onDragOver(ev, i));
     lst.addEventListener("dragleave", () => lst.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop")));
     lst.addEventListener("drop", (ev) => {
@@ -635,6 +653,69 @@
 
   /* ---------- drag and drop ---------- */
   let dragging = null;
+  // In the Windows app, drags are real Windows drags: they carry files into
+  // any app, and anything dropped on Slate (from Slate or elsewhere) arrives
+  // through onDragDrop with real paths.
+  function nativeDragArm(ev, i) {
+    if (!FSX.nativeDrag || ev.button !== 0 || PICK || isBin(pane(i).path)) return;
+    const r = ev.target.closest(".row");
+    if (!r || r.classList.contains("renaming")) return;
+    const x0 = ev.clientX, y0 = ev.clientY;
+    const move = (e) => {
+      if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) < 6) return;
+      stop();
+      const p = pane(i);
+      if (!p.sel.has(r.dataset.path)) { p.sel = new Set([r.dataset.path]); p.cursor = r.dataset.path; refreshSelection(i); }
+      const paths = [...p.sel];
+      dragging = { from: i, paths, native: true };
+      FSX.dragOut(paths).then((effect) => {
+        // a move into another app or folder: the source folder changed
+        if (effect === "move" || effect === "none") setTimeout(() => refresh([pane(i).path]), 400);
+      }).catch((x) => toast(err(x))).finally(() => { dragging = null; clearDrop(); });
+    };
+    const stop = () => { removeEventListener("mousemove", move, true); removeEventListener("mouseup", stop, true); };
+    addEventListener("mousemove", move, true);
+    addEventListener("mouseup", stop, true);
+  }
+  const clearDrop = () => document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop"));
+  // Which folder is under this point, and which element to highlight
+  function dropTargetAt(x, y) {
+    const t = document.elementFromPoint(x, y);
+    if (!t) return null;
+    const navb = t.closest(".nav[data-path], .crumb[data-path]");
+    if (navb) return navb.dataset.path ? { path: navb.dataset.path, el: navb } : null;
+    for (const i of visiblePanes()) {
+      const box = paneBox(i);
+      if (!box.contains(t)) continue;
+      const p = pane(i);
+      if (!p.path) return null;
+      const r = t.closest(".row");
+      const e = r && rowsOf(i).find((x) => x.path === r.dataset.path);
+      if (e && e.dir && !e.bin) return { path: e.path, el: r };
+      return { path: p.path, el: box.querySelector(".list") };
+    }
+    return null;
+  }
+  let dropPaths = [];
+  if (FSX.onDragDrop) FSX.onDragDrop(async (d) => {
+    const x = d.position ? d.position.x / devicePixelRatio : 0, y = d.position ? d.position.y / devicePixelRatio : 0;
+    if (d.type === "enter") dropPaths = d.paths || [];
+    clearDrop();
+    if (d.type === "leave") return;
+    const t = dropTargetAt(x, y);
+    if (d.type !== "drop") { if (t && t.el && !dropPaths.includes(t.path)) t.el.classList.add("drop"); return; }
+    const paths = (d.paths && d.paths.length ? d.paths : dropPaths).filter((p) => t && p !== t.path && parentOf(p) !== t.path && !t.path.startsWith(p + FSX.sep));
+    dropPaths = [];
+    if (!t || !paths.length || PICK) return;
+    if (isBin(t.path)) {
+      const sel = paths.map((p) => ({ path: p, name: nameOf(p) }));
+      return del(S.pane, sel, false, true);
+    }
+    const k = await FSX.keys().catch(() => ({}));
+    const sameDrive = paths.every((p) => driveOf(p).toLowerCase() === driveOf(t.path).toLowerCase());
+    const mode = k.ctrl ? "copy" : k.shift ? "move" : sameDrive ? "move" : "copy";
+    runTransfer(mode, paths, t.path);
+  });
   function onDragStart(ev, i) {
     const r = ev.target.closest(".row"); if (!r) return;
     const p = pane(i);
@@ -752,7 +833,18 @@
       box.innerHTML = `<div class="art">${fileIcon(e, true)}${e.dir || e.drive ? "" : `<span class="ext">${esc(ext(e.name).toUpperCase())}</span>`}</div>
         <h3>${esc(e.name)}</h3><div class="meta num"><span id="pv-size">${sz}</span> · ${k.label}</div>
         <dl class="kv num">${rows}</dl>
-        <div class="acts"><button class="btn primary" data-act="open">${icon("open")}Open</button>${e.drive ? "" : `<button class="btn" data-act="copyto">Copy to…</button><button class="btn" data-act="moveto">Move to…</button>`}</div>`;
+        <div class="acts">${isArchive(e) ? `<button class="btn primary" data-act="extracthere">${icon("extract")}Extract here</button><button class="btn" data-act="extractto">Extract to…</button><button class="btn" data-act="open">Open</button>` : `<button class="btn primary" data-act="open">${icon("open")}Open</button>${e.drive || e.bin ? "" : `<button class="btn" data-act="copyto">Copy to…</button><button class="btn" data-act="moveto">Move to…</button>`}`}</div>${isArchive(e) ? `<div class="arch" id="pv-arch"><p class="sub">Looking inside…</p></div>` : ""}`;
+      if (isArchive(e)) FSX.archiveList(e.path).then((l) => {
+        if (token !== prevToken || !$("#pv-arch")) return;
+        const head = `${plural(l.files, "file")}${l.dirs ? `, ${plural(l.dirs, "folder")}` : ""}${l.bytes ? ` · ${fmtSize(l.bytes)} unpacked` : ""}`;
+        const stem = e.name.replace(ARCH, "").replace(/[.]tar$/i, "");
+        const lands = l.top.length === 1 ? `Extract here gives you <b>${esc(l.top[0])}</b>.` : `Extract here puts everything in a new folder, <b>${esc(stem)}</b>.`;
+        const top = l.items.filter((x) => !x.name.includes("/") || (x.dir && x.name.split("/").length === 1)).slice(0, 10);
+        const shown = (top.length ? top : l.items.slice(0, 10));
+        $("#pv-arch").innerHTML = `<h4>Inside</h4><p class="sub num">${l.encrypted ? `${icon("warn")}Password protected · ` : ""}${head}</p>
+          <ul class="alist">${shown.map((x) => `<li>${icon(x.dir ? "folder" : kind({ name: x.name, dir: false }).icon)}<span>${esc(x.name.split("/").pop() || x.name)}</span><small class="num">${x.dir ? "" : fmtSize(x.size)}</small></li>`).join("")}${l.files + l.dirs > shown.length ? `<li class="more">and ${(l.files + l.dirs - shown.length).toLocaleString()} more</li>` : ""}</ul>
+          <p class="sub">${lands}</p>`;
+      }).catch((x) => { if ($("#pv-arch")) $("#pv-arch").innerHTML = `<p class="sub">Couldn't look inside: ${esc(err(x))}</p>`; });
       if (e.dir && !e.drive) FSX.dirSize(e.path).then((d) => {
         sizes.set(e.path, d.bytes);
         if (token !== prevToken) return;
@@ -794,21 +886,37 @@
   }
 
   /* ---------- actions ---------- */
+  const BIN_ACTS = new Set(["selectall", "delete", "delete-permanent", "restore", "restoreall", "empty", "open"]);
   function act(name, i = S.pane) {
     const sel = selected(i);
+    if (isBin(pane(i).path) && !BIN_ACTS.has(name)) return;
+    if (name.startsWith("newfile:")) return newFile(i, name.slice(8));
     switch (name) {
-      case "open": if (sel[0]) open(i, sel[0].path); break;
+      case "open":
+        if (isBin(pane(i).path)) { if (sel.length) toast(`Restore ${sel.length === 1 ? "it" : "them"} to open. Right-click and choose Restore.`); break; }
+        if (sel[0]) open(i, sel[0].path); break;
+      case "restore": binRestore(i, sel); break;
+      case "restoreall": binRestore(i, rowsOf(i)); break;
+      case "empty": binPurge(i, rowsOf(i), true); break;
+      case "extracthere": if (isArchive(sel[0])) extract(i, sel[0], pane(i).path, true); break;
+      case "extractfolder": if (isArchive(sel[0])) extract(i, sel[0], pane(i).path, false); break;
+      case "extractto": if (isArchive(sel[0])) chooseDest("extract", [sel[0]]); break;
+      case "compress": if (sel.length) compress(i, sel); break;
+      case "properties": FSX.properties(sel.length ? sel.map((e) => e.path) : [pane(i).path]).catch((x) => toast(err(x))); break;
+      case "openwith": if (sel[0] && !sel[0].dir) FSX.openWith(sel[0].path).catch((x) => toast(err(x))); break;
+      case "more": windowsMenu(i, false); break;
       case "copy": case "cut":
         if (!sel.length) return;
         S.clip = { mode: name, paths: sel.map((e) => e.path) };
-        toast(`${plural(sel.length, "item")} ${name === "cut" ? "cut" : "copied"}. Paste with Ctrl+V.`);
+        if (FSX.real) FSX.clipSet(S.clip.paths, name === "cut").catch(() => {});
+        toast(`${plural(sel.length, "item")} ${name === "cut" ? "cut" : "copied"}. Paste with Ctrl+V, here or in any app.`);
         visiblePanes().forEach((x) => renderPane(x));
         break;
       case "paste": paste(i); break;
       case "copyto": case "moveto": if (sel.length) chooseDest(name === "moveto" ? "move" : "copy", sel); break;
       case "rename": if (sel.length === 1) startRename(i, sel[0].path); else if (sel.length > 1) batchRename(i, sel); break;
       case "delete": del(i, sel); break;
-      case "delete-permanent": confirmPermanent(i, sel); break;
+      case "delete-permanent": if (isBin(pane(i).path)) binPurge(i, sel); else confirmPermanent(i, sel); break;
       case "newfolder": newFolder(i); break;
       case "newtab": addTab(sel[0] && sel[0].dir ? sel[0].path : pane(i).path); break;
       case "selectall": { const p = pane(i); rowsOf(i).forEach((e) => p.sel.add(e.path)); refreshSelection(i); break; }
@@ -825,14 +933,15 @@
     }
   }
 
-  async function del(i, sel, confirmed = false) {
-    if (!sel.length || pane(i).path === "") return;
+  async function del(i, sel, confirmed = false, dropped = false) {
+    if (!dropped && isBin(pane(i).path)) return binPurge(i, sel);
+    if (!sel.length || (!dropped && pane(i).path === "")) return;
     if (pref("confirmTrash") && !confirmed) {
       return modal({
         title: `Move ${sel.length === 1 ? sel[0].name : plural(sel.length, "item")} to the ${WIN ? "Recycle Bin" : "Trash"}?`,
         sub: "You can undo this with Ctrl+Z, or restore from the " + (WIN ? "Recycle Bin." : "Trash."),
         ok: "Move to " + (WIN ? "Recycle Bin" : "Trash"),
-        onOk: () => del(i, sel, true),
+        onOk: () => del(i, sel, true, dropped),
       });
     }
     const paths = sel.map((e) => e.path);
@@ -840,7 +949,7 @@
     catch (e) { return toast(err(e)); }
     const p = pane(i); p.sel.clear(); p.cursor = null;
     S.undo.push({ label: "delete", undo: async () => { const n = await FSX.restore(paths); await refresh(paths.map(parentOf)); if (n < paths.length) toast(`Restored ${n} of ${paths.length}. The rest are still in the Recycle Bin.`); } });
-    await refresh([pane(i).path]);
+    await refresh([pane(i).path, ...paths.map(parentOf)]);
     toast(`Moved ${plural(paths.length, "item")} to the ${WIN ? "Recycle Bin" : "Trash"}`, "Undo");
   }
   function confirmPermanent(i, sel) {
@@ -969,12 +1078,38 @@
   }
 
   /* ---------- transfers ---------- */
-  function paste(i) {
-    if (!S.clip) return;
-    const dest = pane(i).path;
-    if (!dest) return toast("Open a drive or folder to paste into");
+  async function paste(i, into) {
+    const dest = into || pane(i).path;
+    if (!dest || isBin(dest)) return toast("Open a drive or folder to paste into");
+    // the system clipboard: files copied in Slate, Explorer or any app,
+    // or a picture or text, which become a new file
+    const c = FSX.real ? await FSX.clipGet().catch(() => null) : null;
+    if (c && c.files.length) {
+      runTransfer(c.cut ? "move" : "copy", c.files, dest);
+      if (c.cut) S.clip = null;
+      return;
+    }
+    if (c && (c.image || c.text)) {
+      try {
+        const out = await FSX.clipSave(dest);
+        if (!out) return;
+        await refresh([dest]);
+        selectNew(i, out);
+        S.undo.push({ label: "paste", undo: async () => { await FSX.trash([out]); await refresh([dest]); } });
+        toast(`Pasted the ${c.image ? "picture" : "text"} as ${nameOf(out)}`, "Undo");
+      } catch (e) { toast(err(e)); }
+      return;
+    }
+    if (!S.clip) return toast("There's nothing to paste");
     runTransfer(S.clip.mode === "cut" ? "move" : "copy", S.clip.paths, dest);
     if (S.clip.mode === "cut") S.clip = null;
+  }
+  function selectNew(i, path) {
+    const p = pane(i);
+    if (!rowsOf(i).some((e) => e.path === path)) return;
+    p.sel = new Set([path]); p.cursor = path; p.anchor = path;
+    renderPane(i); renderChrome();
+    const r = rowEl(i, path); if (r) r.scrollIntoView({ block: "nearest" });
   }
   function chooseDest(mode, sel) {
     const opts = [];
@@ -1008,12 +1143,13 @@
       $("#dlg-sub").textContent = bytes == null ? "Measuring…" : `${fmtSize(bytes)} in total. Choose where ${sel.length === 1 ? "it goes" : "they go"}.`;
     };
     modal({
-      title: `${mode === "move" ? "Move" : "Copy"} ${plural(sel.length, "item")}`,
-      sub: "Measuring…", body: "", ok: `${mode === "move" ? "Move" : "Copy"} here`, bodyClass: "dests",
-      onOk: () => runTransfer(mode, sel.map((e) => e.path), pick[0]),
+      title: mode === "extract" ? `Extract ${sel[0].name}` : `${mode === "move" ? "Move" : "Copy"} ${plural(sel.length, "item")}`,
+      sub: "Measuring…", body: "", ok: mode === "extract" ? "Extract here" : `${mode === "move" ? "Move" : "Copy"} here`, bodyClass: "dests",
+      onOk: () => (mode === "extract" ? extract(S.pane, sel[0], pick[0], true) : runTransfer(mode, sel.map((e) => e.path), pick[0])),
       onOpen: () => { draw(); const c = $("#dlg-body [aria-checked=true]"); if (c) c.focus(); },
     });
-    Promise.all(sel.map((e) => (e.dir ? folderBytes(e.path) : Promise.resolve(e.size || 0)))).then((b) => { bytes = b.reduce((a, x) => a + x, 0); if (!$("#dlg-scrim").hidden) draw(); });
+    const measure = mode === "extract" ? [FSX.archiveList(sel[0].path).then((l) => l.bytes || sel[0].size || 0, () => sel[0].size || 0)] : sel.map((e) => (e.dir ? folderBytes(e.path) : Promise.resolve(e.size || 0)));
+    Promise.all(measure).then((b) => { bytes = b.reduce((a, x) => a + x, 0); if (!$("#dlg-scrim").hidden) draw(); });
     [...new Set(opts.map(([p]) => driveOf(p)))].forEach((d) => FSX.freeSpace(d || opts.find(([p]) => driveOf(p) === d)[0]).then((f) => { free.set(d, f); if (!$("#dlg-scrim").hidden) draw(); }));
   }
   async function runTransfer(mode, paths, dest) {
@@ -1062,6 +1198,131 @@
     else toast(`${mode === "move" ? "Moved" : "Copied"} ${plural(moved.length, "item")} to ${baseOf(dest)}${speed}`, "Undo");
   }
 
+  /* ---------- recycle bin ---------- */
+  async function binRestore(i, sel) {
+    if (!sel.length) return;
+    try {
+      const back = await FSX.binRestore(sel.map((e) => e.path));
+      await refresh([BIN, ...back.map(parentOf)]);
+      toast(back.length === 1 ? `Restored ${nameOf(back[0])} to ${baseOf(parentOf(back[0]))}` : `Restored ${plural(back.length, "item")}`);
+    } catch (e) { toast(err(e)); await refresh([BIN]); }
+  }
+  function binPurge(i, sel, all = false) {
+    if (!sel.length) return;
+    modal({
+      title: all ? `Empty the ${BIN_NAME}?` : `Permanently delete ${plural(sel.length, "item")}?`,
+      sub: all ? `${plural(sel.length, "item")} will be deleted for good. This can't be undone.` : "This can't be undone.",
+      body: `<ul class="plist">${sel.slice(0, 6).map((e) => `<li>${icon(kind(e).icon)}${esc(e.name)}</li>`).join("")}${sel.length > 6 ? `<li class="more">and ${sel.length - 6} more</li>` : ""}</ul>`,
+      ok: all ? `Empty ${BIN_NAME}` : "Delete permanently",
+      onOk: async () => {
+        try { await FSX.binPurge(all ? [] : sel.map((e) => e.path)); } catch (e) { toast(err(e)); }
+        pane(i).sel.clear(); await refresh([BIN]);
+        toast(all ? `Emptied the ${BIN_NAME}` : `Permanently deleted ${plural(sel.length, "item")}`);
+      },
+    });
+  }
+
+  /* ---------- archives ---------- */
+  // one background job at a time shares the progress bar with transfers
+  async function runJob(label, start, finish) {
+    if (S.xfer) return toast("Another transfer is running. Wait for it to finish, then try again.");
+    let h, shown = false;
+    S.xfer = true;
+    try {
+      h = await start((p) => {
+        if (!shown) { shown = true; $("#x-lbl").textContent = label; $("#xfer").classList.add("on"); $("#x-pause").hidden = true; renderStatus(); }
+        const pct = p.total ? (p.done / p.total) * 100 : 0;
+        $("#x-bar").style.width = pct.toFixed(1) + "%";
+        $("#x-info").textContent = `${p.files_total ? `${p.files_done.toLocaleString()} of ${p.files_total.toLocaleString()} files` : fmtSize(p.done)}${p.current ? ` · ${p.current}` : ""}`;
+      });
+    } catch (e) { S.xfer = null; return toast(err(e)); }
+    S.xfer = h;
+    $("#x-cancel").onclick = () => h.cancel();
+    const res = await h.done;
+    S.xfer = null;
+    $("#xfer").classList.remove("on");
+    $("#x-pause").hidden = false;
+    renderStatus();
+    await finish(res);
+  }
+  function askPassword(name, wrong) {
+    return new Promise((resolve) => {
+      modal({
+        title: wrong ? "That password didn't work" : "This archive is password protected",
+        sub: wrong ? `Check the password for ${name} and try again.` : `Enter the password for ${name}.`,
+        body: `<input class="field" id="arc-pw" type="password" autocomplete="off" spellcheck="false" aria-label="Password"><label class="showpw"><input type="checkbox" id="arc-show"> Show password</label>`,
+        ok: "Extract",
+        onOk: () => resolve($("#arc-pw").value),
+        onCancel: () => resolve(null),
+        onOpen: () => { const f = $("#arc-pw"); f.focus(); $("#arc-show").onchange = (e) => (f.type = e.target.checked ? "text" : "password"); },
+      });
+    });
+  }
+  async function extract(i, e, dest, smart, password) {
+    const label = `Extracting ${e.name}${FSX.simulated ? " (simulated)" : ""}`;
+    const t0 = performance.now();
+    await runJob(label, (cb) => FSX.extract(e.path, dest, smart, password, cb), async (res) => {
+      if (res.state === "password" || res.state === "wrong-password") {
+        const pw = await askPassword(e.name, res.state === "wrong-password");
+        if (pw != null) return extract(i, e, dest, smart, pw);
+        return;
+      }
+      if (res.state === "cancelled") return toast("Extraction cancelled. Nothing was left behind.");
+      if (res.state === "error") return toast(`Couldn't extract ${e.name}: ${res.error}`);
+      await refresh([dest]);
+      const out = res.out;
+      S.undo.push({ label: "extract", undo: async () => { await FSX.trash([out]); await refresh([dest]); } });
+      const secs = (performance.now() - t0) / 1000;
+      const skipped = res.skipped ? ` · ${plural(res.skipped, "unsafe or unsupported entry", "unsafe or unsupported entries")} skipped` : "";
+      if (pane(i).path === dest) selectNew(i, out);
+      toast(`Extracted ${plural(res.files_done || 0, "file")} to ${nameOf(out)}${secs > 0.5 && !FSX.simulated ? ` in ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s` : ""}${skipped}`, "Undo");
+    });
+  }
+  async function compress(i, sel) {
+    const dest = pane(i).path;
+    if (!dest) return;
+    await runJob(`Compressing ${plural(sel.length, "item")}${FSX.simulated ? " (simulated)" : ""}`, (cb) => FSX.compress(sel.map((e) => e.path), dest, cb), async (res) => {
+      if (res.state === "cancelled") return toast("Compression cancelled");
+      if (res.state === "error") return toast(`Couldn't compress: ${res.error}`);
+      await refresh([dest]);
+      const out = res.out;
+      S.undo.push({ label: "compress", undo: async () => { await FSX.trash([out]); await refresh([dest]); } });
+      selectNew(i, out);
+      toast(`Compressed to ${nameOf(out)}`, "Undo");
+    });
+  }
+
+  /* ---------- new files ---------- */
+  let newTypes = null;
+  async function newFile(i, ext) {
+    const p = pane(i);
+    if (!p.path || isBin(p.path)) return;
+    let path;
+    try { path = await FSX.newFile(p.path, ext); } catch (e) { return toast(err(e)); }
+    S.undo.push({ label: "new file", undo: async () => { await FSX.trash([path]); await refresh([p.path]); } });
+    await load(p.path, true);
+    p.sel = new Set([path]); p.cursor = path; p.anchor = path;
+    renderPane(i); renderChrome();
+    startRename(i, path);
+  }
+  async function showNewMenu(ev, i) {
+    if (!newTypes) newTypes = await FSX.newTypes().catch(() => []);
+    const items = [["newfolder", "Folder", "newfolder", "Ctrl+Shift+N"], "-", ...newTypes.map((t) => ["newfile:" + t.ext, esc(t.name), kind({ name: "x" + t.ext.split("|")[0], dir: false }).icon, ""])];
+    showMenu(ev, items, (a) => act(a, i));
+  }
+
+  /* ---------- the Windows menu ---------- */
+  async function windowsMenu(i, extended) {
+    const p = pane(i), sel = selected(i);
+    if (!FSX.real || !WIN || !p.path || isBin(p.path)) return;
+    let r;
+    try { r = await FSX.shellMenu(p.path, sel.map((e) => e.path), extended); } catch (e) { return toast(err(e)); }
+    // Slate does these itself, so undo, progress and renaming in place work
+    const mine = { rename: "rename", delete: "delete", paste: "paste", copy: "copy", cut: "cut", newfolder: "newfolder" };
+    if (mine[r]) return act(mine[r], i);
+    if (r.startsWith("done")) [500, 1500, 4000].forEach((ms) => setTimeout(() => refresh([p.path]), ms));
+  }
+
   /* ---------- context menu ---------- */
   function showMenu(ev, items, run) {
     const m = $("#menu");
@@ -1081,14 +1342,27 @@
     if (!r) { p.sel.clear(); refreshSelection(i); }
     const sel = selected(i);
     const one = sel.length === 1, dir = one && sel[0].dir;
+    const shell = FSX.real && WIN && !!p.path && !PICK;
+    // Shift+right-click goes straight to the full Windows menu, as in Explorer
+    if (ev.shiftKey && shell && !isBin(p.path)) return windowsMenu(i, true);
+    if (isBin(p.path)) {
+      const items = sel.length
+        ? [["restore", "Restore", "restore", ""], "-", ["delete-permanent", "Delete permanently…", "trash", "Del"]]
+        : [["restoreall", "Restore all", "restore", "", !rowsOf(i).length], ["empty", `Empty ${BIN_NAME}…`, "trash", "", !rowsOf(i).length], "-", ["selectall", "Select all", "copy", "Ctrl+A"]];
+      return showMenu(ev, items, (a) => act(a, i));
+    }
+    const arch = one && isArchive(sel[0]);
+    const stem = arch ? sel[0].name.replace(ARCH, "").replace(/[.]tar$/i, "") : "";
+    const more = shell ? ["-", ["properties", "Properties", "info", "Alt+Enter"], ["more", "Show more options", "more", "Shift+F10"]] : [];
     const items = sel.length
-      ? [["open", "Open", "open", "Enter"], ...(dir ? [["newtab", "Open in new tab", "plus", ""], ["bookmark", "Add to bookmarks", "star", ""]] : []), "-",
+      ? [["open", "Open", "open", "Enter"], ...(one && !dir && shell ? [["openwith", "Open with…", "app", ""]] : []), ...(dir ? [["newtab", "Open in new tab", "plus", ""], ["bookmark", "Add to bookmarks", "star", ""]] : []), "-",
+        ...(arch ? [["extracthere", "Extract here", "extract", ""], ["extractfolder", `Extract to “${esc(stem)}”`, "extract", ""], ["extractto", "Extract to…", "extract", ""], "-"] : []),
         ["cut", "Cut", "cut", "Ctrl+X"], ["copy", "Copy", "copy", "Ctrl+C"], ["copyto", "Copy to…", "copy", ""], ["moveto", "Move to…", "move", ""], ["copypath", one ? "Copy path" : "Copy paths", "doc", ""], "-",
-        ["rename", one ? "Rename" : "Rename all…", "rename", "F2"], ...(dir ? [["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
-        ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"]]
-      : [["newfolder", "New folder", "newfolder", "Ctrl+Shift+N"], ["paste", "Paste", "paste", "Ctrl+V", !S.clip], "-",
-        ["sizes", "Calculate folder sizes", "drive", ""], ["dupes", "Find duplicates here", "copy", ""], ["selectall", "Select all", "copy", "Ctrl+A"]];
-    showMenu(ev, items, (a) => act(a, i));
+        ["compress", "Compress to ZIP", "archive", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"], ...(dir ? [["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
+        ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"], ...more]
+      : [["new", "New", "plus", "›", !p.path], ["paste", "Paste", "paste", "Ctrl+V", !p.path || (!FSX.real && !S.clip)], "-",
+        ["sizes", "Calculate folder sizes", "drive", ""], ["dupes", "Find duplicates here", "copy", ""], ["selectall", "Select all", "copy", "Ctrl+A"], ...more];
+    showMenu(ev, items, (a) => (a === "new" ? showNewMenu(ev, i) : act(a, i)));
   }
   document.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu") && !e.target.closest("#viewbtn")) $("#menu").hidden = true; });
 
@@ -1097,7 +1371,8 @@
   const ACTIONS = [
     ["Single pane layout", () => setLayout("single"), "l-single", "Ctrl+1"], ["Two panes layout", () => setLayout("dual"), "l-dual", "Ctrl+2"],
     ["Layout with preview", () => setLayout("preview"), "l-prev", "Ctrl+3"], ["New tab", () => addTab(pane().path), "plus", "Ctrl+T"],
-    ["New folder", () => act("newfolder"), "newfolder", "Ctrl+Shift+N"], ["Undo", () => undo(), "back", "Ctrl+Z"],
+    ["New folder", () => act("newfolder"), "newfolder", "Ctrl+Shift+N"], ["New text document", () => newFile(S.pane, ".txt"), "doc", ""], ["Undo", () => undo(), "back", "Ctrl+Z"],
+    [`Open the ${BIN_NAME}`, () => go(S.pane, BIN), "trash", ""], [`Empty the ${BIN_NAME}`, async () => { await load(BIN, true).catch(() => []); const l = cache.get(BIN) || []; if (!l.length) return toast(`The ${BIN_NAME} is already empty`); binPurge(S.pane, l, true); }, "trash", ""],
     ["Show or hide hidden files", () => toggleHidden(), "info", "Ctrl+H"], ["Calculate folder sizes", () => act("sizes"), "drive", ""],
     ["Find duplicate files in this folder", () => act("dupes"), "copy", ""], ["Rebuild the search index", () => { FSX.reindex(); toast("Rebuilding the search index in the background"); }, "search", ""],
     ["Settings", () => openSettings(), "gear", "Ctrl+,"],
@@ -1252,7 +1527,8 @@
     h += row("Default file explorer", WIN ? "Open folders, drives and Win+E in Slate instead of Windows Explorer." : "Open folders from your desktop and other apps in Slate.", sw("default", isDef, "Default file explorer", !FSX.real));
     if (WIN) h += row(`Use Slate for Open and Save dialogs <span class="tag">${icon("warn")}Experimental</span>`,
       `Browse, Open and Save buttons in other apps show Slate instead of the Windows dialog. <strong>This can make other apps crash or fail to save.</strong> Hold Shift as a dialog opens to get the Windows one.`,
-      sw("picker", picker, "Use Slate for Open and Save dialogs", !FSX.real), picker ? " risky on" : " risky");
+      sw("picker", picker === "on" || picker === "blocked", "Use Slate for Open and Save dialogs", !FSX.real), picker && picker !== "off" ? " risky on" : " risky");
+    if (WIN && picker === "blocked") h += `<div class="snote" role="alert">${icon("warn")}<div><b>It's on, but apps still get the Windows dialog.</b><p>Something removed Slate's dialog registration, usually antivirus such as Norton. Allow Slate in your antivirus, then press Repair.</p></div><button class="btn" data-run="repair">Repair</button></div>`;
     h += row("Update automatically", "Install new versions when Slate starts.", sw("auto", auto, "Update automatically", !FSX.real));
     h += row("Version", ver ? `Slate ${esc(ver)}` : "", `<button class="btn" data-run="check">Check for updates</button>`);
     h += `</section><section><h3>Browsing</h3>`;
@@ -1278,6 +1554,7 @@
     body.querySelectorAll(".ssel").forEach((s) => (s.onchange = () => setSetting(s.dataset.set, s.value, s)));
     body.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => {
       if (b.dataset.run === "check") FSX.checkUpdates(false);
+      else if (b.dataset.run === "repair") FSX.setPicker(true).then(() => FSX.pickerEnabled()).then((st) => { toast(st === "on" ? "Repaired. Other apps open Slate for Open and Save again." : "Still blocked. Allow Slate in your antivirus first."); renderSettings(); }, (e) => { toast(err(e)); renderSettings(); });
       else { FSX.reindex(); toast("Rebuilding the search index in the background"); setTimeout(renderSettings, 600); }
     }));
   }
@@ -1506,10 +1783,12 @@
       case k === "PageDown": e.preventDefault(); move(ci + 12); break;
       case k === "PageUp": e.preventDefault(); move(ci - 12); break;
       case k === " " && ctrl && !!p.cursor: e.preventDefault(); p.sel.has(p.cursor) ? p.sel.delete(p.cursor) : p.sel.add(p.cursor); refreshSelection(S.pane); break;
-      case k === "Enter": e.preventDefault(); if (p.cursor) open(S.pane, p.cursor); break;
+      case k === "Enter" && !e.altKey: e.preventDefault(); if (p.cursor) open(S.pane, p.cursor); break;
       case k === "Backspace": e.preventDefault(); up(); break;
       case k === "Delete": e.preventDefault(); e.shiftKey ? act("delete-permanent") : act("delete"); break;
       case k === "F2": e.preventDefault(); act("rename"); break;
+      case k === "Enter" && e.altKey: e.preventDefault(); act("properties"); break;
+      case (k === "F10" && e.shiftKey) || k === "ContextMenu": e.preventDefault(); if (e.shiftKey && k === "F10") windowsMenu(S.pane, false); else { const r = p.cursor && rowEl(S.pane, p.cursor); const b = (r || paneBox(S.pane).querySelector(".list")).getBoundingClientRect(); onContext({ preventDefault() {}, target: r || paneBox(S.pane).querySelector(".list"), clientX: b.left + 24, clientY: b.top + Math.min(b.height, 28), shiftKey: false }, S.pane); } break;
       case ctrl && k === "a": e.preventDefault(); act("selectall"); break;
       case ctrl && k === "c": e.preventDefault(); act("copy"); break;
       case ctrl && k === "x": e.preventDefault(); act("cut"); break;
@@ -1607,4 +1886,6 @@
   else focusList(0);
   // update on launch (quietly: only says something if there is an update)
   if (!PICK && await FSX.autoUpdate().catch(() => false)) FSX.checkUpdates(true);
+  // antivirus sometimes undoes the Open/Save switch; say so instead of failing quietly
+  if (!PICK && WIN && FSX.real) FSX.pickerEnabled().then((st) => { if (st === "blocked") toast("Open and Save dialogs are blocked by antivirus. See Settings to repair."); }).catch(() => {});
 })();

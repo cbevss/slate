@@ -9,6 +9,22 @@
     const invoke = T.core.invoke;
     const listeners = new Map();
     T.event.listen("transfer", (ev) => { const cb = listeners.get(ev.payload.id); if (cb) cb(ev.payload); });
+    // archive jobs: events can beat the id back to us, so keep early ones
+    const jobs = new Map(), early = new Map();
+    T.event.listen("job", (ev) => {
+      const p = ev.payload, cb = jobs.get(p.id);
+      if (cb) cb(p); else early.set(p.id, [...(early.get(p.id) || []), p]);
+    });
+    async function job(start, onProgress) {
+      let resolve;
+      const done = new Promise((r) => (resolve = r));
+      const id = await start;
+      const cb = (p) => { if (p.state === "running") onProgress(p); else { jobs.delete(id); resolve(p); } };
+      jobs.set(id, cb);
+      (early.get(id) || []).forEach(cb); early.delete(id);
+      return { id, done, cancel: () => invoke("cancel_job", { id }) };
+    }
+    const BIN = "::bin";
     let platform = "windows", drives = [], places = [];
     window.FSX = {
       real: true,
@@ -24,6 +40,7 @@
       home: () => (places.find((p) => p.label === "Home") || {}).path || (drives[0] || {}).id || "",
       async list(path) {
         if (path === "") return drives.map((d) => ({ name: d.label, dir: true, drive: d, path: d.id, size: 0, mtime: null }));
+        if (path === BIN) return (await invoke("bin_list")).map((b) => ({ name: b.name, dir: b.dir, path: b.key, size: b.size, mtime: b.deleted, from: b.from, bin: true, hidden: false }));
         return invoke("list_dir", { path });
       },
       freeSpace: (path) => invoke("free_space", { path }),
@@ -57,6 +74,23 @@
       pickerEnabled: () => invoke("picker_enabled"),
       setPicker: (enable) => invoke("set_picker", { enable }),
       version: () => (T.app && T.app.getVersion ? T.app.getVersion() : Promise.resolve("")),
+      clipSet: (paths, cut) => invoke("clip_set", { paths, cut }),
+      clipGet: () => invoke("clip_get"),
+      clipSave: (dir) => invoke("clip_save", { dir }),
+      keys: () => invoke("key_state"),
+      get nativeDrag() { return platform === "windows"; },
+      dragOut: (paths) => invoke("drag_out", { paths }),
+      onDragDrop: (cb) => (T.webview && T.webview.getCurrentWebview ? T.webview.getCurrentWebview().onDragDropEvent((ev) => cb(ev.payload)) : null),
+      shellMenu: (folder, paths, extended) => invoke("shell_menu", { folder, paths, x: -1, y: -1, extended: !!extended }),
+      properties: (paths) => invoke("properties", { paths }),
+      openWith: (path) => invoke("open_with", { path }),
+      archiveList: (path, password) => invoke("archive_list", { path, password: password || null }),
+      extract: (path, dest, smart, password, onProgress) => job(invoke("extract", { path, dest, smart, password: password || null }), onProgress),
+      compress: (paths, dest, onProgress) => job(invoke("compress", { paths, dest }), onProgress),
+      binRestore: (keys) => invoke("bin_restore", { keys }),
+      binPurge: (keys) => invoke("bin_purge", { keys }),
+      newTypes: () => invoke("new_types"),
+      newFile: (dir, ext) => invoke("new_file", { dir, ext }),
       async transfer(mode, sources, dest, onProgress) {
         let resolve;
         const done = new Promise((r) => (resolve = r));
@@ -87,6 +121,7 @@
     places: () => [["Home", F.home, "home"], ["Desktop", F.home + "\\Desktop", "desktop"], ["Documents", F.home + "\\Documents", "doc"], ["Downloads", F.home + "\\Downloads", "download"], ["Pictures", F.home + "\\Pictures", "image"], ["Music", F.home + "\\Music", "audio"]].map(([label, path, icon]) => ({ label, path, icon })),
     home: () => F.home,
     async list(path) {
+      if (path === "::bin") return trashBin.map((t) => ({ name: t.e.name, dir: !!t.e.dir, path: "bin:" + t.p, size: t.e.dir ? 0 : t.e.size, mtime: t.at, from: t.p.slice(0, t.p.lastIndexOf("\\")), bin: true, hidden: false }));
       const l = F.list(path);
       if (!l) throw new Error(`${path} no longer exists.`);
       return wait(l.map((e) => ({ ...e, hidden: false })));
@@ -102,7 +137,7 @@
       let n = name, i = 2; while (names.has(n)) n = `${name} (${i++})`;
       F.mkdir(parent, n); return parent + "\\" + n;
     },
-    async trash(paths) { paths.forEach((p) => { const e = F.remove(p); if (e) trashBin.push({ p, e }); }); },
+    async trash(paths) { paths.forEach((p) => { const e = F.remove(p); if (e) trashBin.push({ p, e, at: Date.now() }); }); },
     async restore(paths) {
       let n = 0;
       paths.forEach((p) => { const i = trashBin.findIndex((t) => t.p === p); if (i >= 0) { const t = trashBin.splice(i, 1)[0]; F.insert(p.slice(0, p.lastIndexOf("\\")), t.e); n++; } });
@@ -145,9 +180,60 @@
     pickerId: null,
     async pickerRequest() { return null; },
     async pickerDone() {},
-    async pickerEnabled() { return false; },
+    async pickerEnabled() { return "off"; },
     async setPicker() { throw new Error("Install the Slate app on Windows to use this."); },
     async version() { return "preview"; },
+    async clipSet() {},
+    async clipGet() { return { files: [], cut: false, image: false, text: false }; },
+    async clipSave() { return null; },
+    async keys() { return { ctrl: false, shift: false, alt: false }; },
+    nativeDrag: false,
+    async dragOut() { return "none"; },
+    onDragDrop() {},
+    async shellMenu() { throw new Error("Install the Slate app on Windows to see the Windows menu."); },
+    async properties() { throw new Error("Install the Slate app on Windows to see Properties."); },
+    async openWith() { throw new Error("Install the Slate app on Windows to choose an app."); },
+    async archiveList(path) {
+      const n = path.slice(path.lastIndexOf("\\") + 1).replace(/[.][^.]+$/, "");
+      return wait({ format: "ZIP archive", files: 3, dirs: 1, bytes: 5242880, encrypted: false, top: [n], items: [{ name: n, dir: true, size: 0 }, { name: n + "/readme.txt", dir: false, size: 2048 }, { name: n + "/setup.exe", dir: false, size: 4194304 }, { name: n + "/data.bin", dir: false, size: 1046528 }] }, 80);
+    },
+    async extract(path, dest, smart, password, onProgress) {
+      const stem = path.slice(path.lastIndexOf("\\") + 1).replace(/[.](zip|7z|rar|tgz|gz|xz)$/i, "").replace(/[.]tar$/i, "");
+      let resolve; const done = new Promise((r) => (resolve = r));
+      let n = 0, stop = false;
+      const tick = () => {
+        if (stop) return resolve({ state: "cancelled" });
+        n++; onProgress({ state: "running", done: n * 1048576, total: 5242880, files_done: n, files_total: 5, current: `file ${n}.bin` });
+        if (n < 5) return setTimeout(tick, 160);
+        const names = new Set((F.list(dest) || []).map((e) => e.name));
+        let name = stem, i = 2; while (names.has(name)) name = `${stem} (${i++})`;
+        F.mkdir(dest, name); F.insert(dest + "\\" + name, { name: "readme.txt", dir: false, size: 2048, mtime: Date.now() });
+        resolve({ state: "done", out: dest + "\\" + name, files_done: 5, total: 5242880, skipped: 0 });
+      };
+      setTimeout(tick, 100);
+      return { id: 1, done, cancel: () => { stop = true; } };
+    },
+    async compress(paths, dest) {
+      const first = paths[0].slice(paths[0].lastIndexOf("\\") + 1).replace(/[.][^.]+$/, "");
+      const names = new Set((F.list(dest) || []).map((e) => e.name));
+      let name = first + ".zip", i = 2; while (names.has(name)) name = `${first} (${i++}).zip`;
+      F.insert(dest, { name, dir: false, size: 1048576, mtime: Date.now() });
+      return { id: 1, done: wait({ state: "done", out: dest + "\\" + name, files_done: paths.length }, 300), cancel() {} };
+    },
+    async binRestore(keys) {
+      const out = [];
+      keys.forEach((k) => { const i = trashBin.findIndex((t) => "bin:" + t.p === k); if (i >= 0) { const t = trashBin.splice(i, 1)[0]; F.insert(t.p.slice(0, t.p.lastIndexOf("\\")), t.e); out.push(t.p); } });
+      return out;
+    },
+    async binPurge(keys) { const before = trashBin.length; for (let i = trashBin.length - 1; i >= 0; i--) if (!keys.length || keys.includes("bin:" + trashBin[i].p)) trashBin.splice(i, 1); return before - trashBin.length; },
+    async newTypes() { return [{ ext: ".bmp", name: "Bitmap image" }, { ext: ".docx", name: "Microsoft Word Document" }, { ext: ".xlsx", name: "Microsoft Excel Worksheet" }, { ext: ".txt", name: "Text Document" }]; },
+    async newFile(dir, ext) {
+      const t = (await this.newTypes()).find((x) => x.ext === ext);
+      const names = new Set((F.list(dir) || []).map((e) => e.name));
+      let name = `New ${t.name}${ext}`, i = 2; while (names.has(name)) name = `New ${t.name} (${i++})${ext}`;
+      F.insert(dir, { name, dir: false, size: 0, mtime: Date.now() });
+      return dir + "\\" + name;
+    },
     async transfer(mode, sources, dest, onProgress) {
       const items = sources.map((p) => ({ p, e: (F.list(p.slice(0, p.lastIndexOf("\\"))) || []).find((x) => x.path === p) })).filter((x) => x.e);
       const total = items.reduce((a, x) => a + (x.e.dir ? F.size(x.p) : x.e.size), 0);

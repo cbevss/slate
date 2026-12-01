@@ -21,10 +21,13 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 
 **Everyday Explorer features**
 - Tabs, back/forward/up, a clickable breadcrumb (Ctrl+L to type a path) and a sidebar with Quick access, bookmarks and drives.
-- Details view with sortable columns. Multi-select with Ctrl, Shift and type-to-select.
-- Copy, cut, paste, drag and drop, Copy to… and Move to….
+- Details view with sortable columns. Slate remembers how you sort (Modified, newest first, say) across folders and restarts. Multi-select with Ctrl, Shift and type-to-select.
+- Copy, cut, paste, drag and drop, Copy to… and Move to…. On Windows, copy and paste and drag and drop work with every other app: copy in Slate and paste into Explorer, Discord or an email, or drag files between Slate and any app. Pasting a screenshot or copied text into a folder saves it as a file.
 - Rename (F2), new folder (Ctrl+Shift+N), delete to the Recycle Bin or Trash, and permanent delete (Shift+Del).
-- Open with the default app, a preview panel and a hidden-files toggle (Ctrl+H).
+- Open with the default app or **Open with…** any app, a preview panel and a hidden-files toggle (Ctrl+H).
+- The full Windows right-click menu: **Show more options** (Shift+F10, or Shift+right-click) adds everything other apps put there, such as 7-Zip, Send to, Share and Scan. **Properties** (Alt+Enter) opens the Windows Properties window.
+- **New** from the right-click menu: a folder, a text document, or any file type Windows offers (Word, Excel and so on). On Linux, your Templates folder.
+- The **Recycle Bin** (Trash on Linux) in the sidebar: see what you deleted and where it came from, then restore items or delete them for good.
 
 **Faster where it matters**
 - **Instant search (Ctrl+K).** At startup Slate builds an in-memory index of every filename (all drives on Windows; your home folder and mounted media on Linux), so results appear as you type, usually in a few milliseconds.
@@ -34,6 +37,14 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
   - Large files stream in big chunks.
   - Progress starts immediately: there's no slow "calculating" phase.
 - **Fit check before you copy.** Copy to… shows whether the files will fit on each destination before you start.
+
+**Archives**
+- **Extract** ZIP (including password-protected and AES-encrypted), 7z (including encrypted), RAR, TAR and .tar.gz/.xz/.bz2/.zst, and single .gz/.xz/.bz2/.zst files.
+- **Extract here** is smart. An archive holding one folder gives you just that folder; anything else lands in a new folder named after the archive, so files never spill across your Downloads. **Extract to…** shows whether it fits on each destination first.
+- ZIPs extract on several threads. Progress, cancel and undo work as for copies, and a cancelled or failed extraction leaves nothing behind.
+- Safe by default: entries that try to escape the folder (`../`) are skipped, names Windows can't use are fixed, and links inside TAR files aren't followed.
+- The preview panel shows what's inside an archive and what Extract here will give you.
+- **Compress to ZIP**, storing photos, videos and other already-compressed files as-is so it's fast.
 
 **Extras**
 - Dual-pane mode (Ctrl+2) and a preview layout (Ctrl+3). Panels glide between layouts, and the splitters resize and remember their widths.
@@ -66,6 +77,7 @@ Settings has an opt-in switch, **Use Slate for Open and Save dialogs**. When it'
 - Antivirus software may flag or block it, because malware uses the same Windows mechanism.
 - Apps running as administrator, Microsoft Store apps and some older apps keep the Windows dialog. So do apps that add their own controls to the dialog, apps that filter what it shows, and any time Slate can't be reached.
 - Hold **Shift** while a dialog opens to get the Windows one.
+- If antivirus removes the registration (Norton does this), apps quietly get the Windows dialog again. Slate notices, and Settings shows a **Repair** button to use once you've allowed Slate in your antivirus.
 
 To undo it by hand (for example if Slate won't start), run in PowerShell:
 
@@ -87,6 +99,8 @@ reg delete "HKCU\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}" 
 | Ctrl+C / X / V, Ctrl+Z | Clipboard, undo |
 | Ctrl+H | Show hidden files |
 | Ctrl+, | Settings |
+| Alt+Enter | Properties (Windows) |
+| Shift+F10, Shift+right-click | Show more options: the full Windows menu |
 | Middle-click a folder | Open it in a new tab |
 | Tab (two panes) | Switch pane |
 
@@ -112,7 +126,10 @@ src-tauri/
   src/fsops.rs     listing, drives, rename, trash/restore, sizes, hashes, duplicates
   src/index.rs     the in-memory search index
   src/transfer.rs  the parallel copy/move engine
-  src/icons.rs     Windows file icons
+  src/icons.rs     Windows file icons and thumbnails
+  src/shell.rs     clipboard, drag to other apps, the Windows menu, Properties
+  src/archive.rs   extract and compress
+  src/extras.rs    Recycle Bin and the New menu
   src/picker.rs    serves Open/Save requests from the dialog component
 dialog/      experimental Windows Open/Save dialog component (Rust COM DLL)
 DESIGN.md    the visual system (colours, type, spacing, motion, components)

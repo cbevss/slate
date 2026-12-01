@@ -52,7 +52,12 @@ pub fn enabled() -> bool {
 }
 
 #[cfg(windows)]
-pub use imp::{ensure_registered, serve, set_enabled};
+pub use imp::{ensure_registered, healthy, serve, set_enabled};
+
+#[cfg(not(windows))]
+pub fn healthy() -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 pub fn set_enabled(_app: &tauri::AppHandle, _on: bool) -> Result<(), String> {
@@ -269,6 +274,14 @@ mod imp {
         }
     }
 
+    const REMOVED: &str = "Windows or your antivirus blocked Slate's dialog component, so apps still show the Windows dialog. Allow Slate in your antivirus (for example Norton's exclusions), then try again.";
+
+    /// Is the switch's registration still in place? Antivirus tools sometimes
+    /// roll it back, leaving the setting on but the dialogs unchanged.
+    pub fn healthy() -> bool {
+        registered_path().map(|p| p.to_lowercase().contains("slate_dialog")).unwrap_or(false)
+    }
+
     fn registered_path() -> Option<String> {
         RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(format!(r"{}\{OPEN}\InprocServer32", classes(false)))
@@ -286,6 +299,9 @@ mod imp {
         let x64 = bundled(app, "x64").ok_or("The dialog component isn't included in this copy of Slate. Install Slate with the installer to use this.")?;
         let mut keep = vec![install_copy(&x64, "x64", &version)?];
         register(&keep[0], false)?;
+        if !healthy() {
+            return Err(REMOVED.into());
+        }
         if let Some(x86) = bundled(app, "x86") {
             let p = install_copy(&x86, "x86", &version)?;
             register(&p, true)?;

@@ -37,6 +37,11 @@ pub fn thumbs(paths: Vec<String>, size: u32) -> HashMap<String, String> {
     paths.into_iter().filter_map(|p| imp::thumb(&p, size).map(|v| (p, v))).collect()
 }
 
+#[cfg(windows)]
+pub fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    imp::encode(rgba, w, h)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     #[test]
@@ -129,7 +134,7 @@ mod imp {
         encode(&px, w as u32, h as u32)
     }
 
-    fn encode(px: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    pub fn encode(px: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         {
             let mut enc = png::Encoder::new(&mut out, w, h);

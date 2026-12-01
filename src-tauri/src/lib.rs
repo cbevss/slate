@@ -2,7 +2,10 @@ mod default_app;
 mod fsops;
 mod icons;
 mod index;
+mod archive;
+mod extras;
 mod picker;
+mod shell;
 mod settings;
 mod transfer;
 mod update;
@@ -218,13 +221,135 @@ fn picker_done(window: tauri::WebviewWindow, id: u64, paths: Vec<String>, type_i
 }
 
 #[tauri::command]
-fn picker_enabled() -> bool {
-    picker::enabled()
+fn picker_enabled() -> &'static str {
+    match (picker::enabled(), picker::healthy()) {
+        (false, _) => "off",
+        (true, true) => "on",
+        (true, false) => "blocked",
+    }
 }
 
 #[tauri::command]
 async fn set_picker(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
     blocking(move || picker::set_enabled(&app, enable)).await?
+}
+
+#[tauri::command]
+async fn clip_set(paths: Vec<String>, cut: bool) -> Result<(), String> {
+    blocking(move || shell::clip_set(&paths, cut)).await?
+}
+
+#[tauri::command]
+async fn clip_get() -> Result<shell::Clip, String> {
+    blocking(shell::clip_get).await
+}
+
+#[tauri::command]
+async fn clip_save(dir: String) -> Result<Option<String>, String> {
+    blocking(move || shell::clip_save(&dir)).await?
+}
+
+#[tauri::command]
+fn key_state() -> shell::Keys {
+    shell::keys()
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn drag_out(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<String, String> {
+    shell::on_ui(window, move |h| shell::drag_out(h, &paths)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn shell_menu(window: tauri::WebviewWindow, folder: String, paths: Vec<String>, x: i32, y: i32, extended: bool) -> Result<String, String> {
+    shell::on_ui(window, move |h| shell::context_menu(h, &folder, &paths, x, y, extended)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn properties(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+    shell::on_ui(window, move |h| shell::properties(h, &paths)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn open_with(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    shell::on_ui(window, move |h| shell::open_with(h, &path)).await
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn drag_out(paths: Vec<String>) -> Result<String, String> {
+    let _ = paths;
+    Err("Dragging to other apps is only available on Windows for now.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn shell_menu(folder: String, paths: Vec<String>, x: i32, y: i32, extended: bool) -> Result<String, String> {
+    let _ = (folder, paths, x, y, extended);
+    Err("Only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn properties(paths: Vec<String>) -> Result<(), String> {
+    let _ = paths;
+    Err("Only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn open_with(path: String) -> Result<(), String> {
+    let _ = path;
+    Err("Only available on Windows.".into())
+}
+
+#[tauri::command]
+async fn archive_list(path: String, password: Option<String>) -> Result<archive::Listing, String> {
+    blocking(move || archive::list(&fsops::os_path(&path).to_string_lossy(), password.as_deref())).await?
+}
+
+#[tauri::command]
+fn extract(app: tauri::AppHandle, path: String, dest: String, smart: bool, password: Option<String>) -> Result<u64, String> {
+    archive::extract(app, fsops::os_path(&path).to_string_lossy().into_owned(), fsops::os_path(&dest).to_string_lossy().into_owned(), smart, password)
+}
+
+#[tauri::command]
+fn compress(app: tauri::AppHandle, paths: Vec<String>, dest: String) -> Result<u64, String> {
+    let paths = paths.iter().map(|p| fsops::os_path(p).to_string_lossy().into_owned()).collect();
+    archive::compress(app, paths, fsops::os_path(&dest).to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn cancel_job(id: u64) {
+    archive::cancel(id)
+}
+
+#[tauri::command]
+async fn bin_list() -> Result<Vec<extras::BinItem>, String> {
+    blocking(extras::bin_list).await?
+}
+
+#[tauri::command]
+async fn bin_restore(keys: Vec<String>) -> Result<Vec<String>, String> {
+    blocking(move || extras::bin_restore(&keys)).await?
+}
+
+#[tauri::command]
+async fn bin_purge(keys: Vec<String>) -> Result<usize, String> {
+    blocking(move || extras::bin_purge(&keys)).await?
+}
+
+#[tauri::command]
+async fn new_types() -> Result<Vec<extras::NewType>, String> {
+    blocking(extras::new_types).await
+}
+
+#[tauri::command]
+async fn new_file(dir: String, ext: String) -> Result<String, String> {
+    blocking(move || extras::new_file(&fsops::os_path(&dir).to_string_lossy(), &ext)).await?
 }
 
 pub fn run() {
@@ -274,7 +399,9 @@ pub fn run() {
             open_path, dir_size, sha256, duplicates, search, index_status, reindex, start_transfer,
             pause_transfer, cancel_transfer, startup_path, default_status, set_default,
             auto_update_enabled, set_auto_update, check_updates, file_icons, thumbnails, path_kind,
-            picker_request, picker_done, picker_enabled, set_picker
+            picker_request, picker_done, picker_enabled, set_picker,
+            clip_set, clip_get, clip_save, key_state, drag_out, shell_menu, properties, open_with,
+            archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Slate");
