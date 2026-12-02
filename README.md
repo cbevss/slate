@@ -62,6 +62,15 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - **Compress to ZIP**, storing photos, videos and other already-compressed files as-is so it's fast.
 
 **Extras**
+- **What's using space?** (right-click a folder or drive): every item as a sized bar, biggest first; click a folder to drill in.
+- **Tidy up this folder** (right-click the background): sorts loose files into Pictures, Videos, Music, Documents, Archives and Installers folders, and can send installers older than a month to the Recycle Bin.
+- **Pinned tabs** (right-click a tab): stay at the left and can't be closed by accident.
+- **Folder notes**: a short note on any folder, in the preview panel.
+- Copies, moves, extractions and conversions **queue up** instead of waiting for you to retry.
+- **Ctrl+K acts on what you selected**: Convert, Compress, Rename, Copy to and more are at the top.
+- **Duplicate cleanup**: after Find duplicates, keep the newest copy of each and send the rest to the Recycle Bin.
+- **Picture tools** in Convert: resize to fit 4K, Full HD and smaller, or save a copy without location and camera details.
+- Slate reopens at the size and place you left it.
 - **Convert** (right-click): turn a picture into PNG, JPG, WebP, GIF, BMP, TIFF or an icon, or CSV/TSV/JSON into each other, with nothing to install. Audio and video convert with FFmpeg, documents (to PDF and more) with LibreOffice, when installed. The original stays; the new file appears next to it.
 - Dual-pane mode (Ctrl+2) and a preview layout (Ctrl+3). Panels glide between layouts, and the splitters resize and remember their widths.
 - Command palette (Ctrl+K) for files, folders and actions.
@@ -155,7 +164,7 @@ PRODUCT.md   who Slate is for and the principles behind it
 
 ## Known limits
 
-- The search index refreshes every 10 minutes and on demand ("Rebuild the search index" in Ctrl+K). Files created in the meantime appear in folders straight away but not in search until the next refresh. A live file watcher is planned.
+- Search updates live as files are created and deleted, and rebuilds fully every 10 minutes and on demand ("Rebuild the search index" in Ctrl+K).
 - Windows shell extensions (third-party right-click entries) and OneDrive status icons are not supported.
 - On Windows, the index walks drives normally. Reading the NTFS Master File Table directly, which is faster but needs admin, is planned.
 

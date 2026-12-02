@@ -214,8 +214,8 @@ async fn convert_targets(path: String) -> Result<convert::Targets, String> {
 }
 
 #[tauri::command]
-fn convert_files(app: tauri::AppHandle, paths: Vec<String>, to: String) -> u64 {
-    convert::convert(app, paths, to)
+fn convert_files(app: tauri::AppHandle, paths: Vec<String>, to: String, max: Option<u32>) -> u64 {
+    convert::convert(app, paths, to, max.unwrap_or(0))
 }
 
 #[tauri::command]
@@ -516,6 +516,8 @@ fn clean_drive(drive: String) -> Result<(), String> {
 pub fn run() {
     let index = Arc::new(index::Index::default());
     let bg = index.clone();
+    // between full builds, new and deleted files show up in search straight away
+    index.watch();
     // Build the search index at startup, then refresh it every 10 minutes.
     std::thread::spawn(move || loop {
         bg.rebuild();
@@ -538,6 +540,13 @@ pub fn run() {
             let _ = app.emit("open-path", path);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // remember the window's size and place; never for the Open/Save picker windows
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+                .with_filter(|label| label == "main")
+                .build(),
+        )
         .manage(App { index, transfers: Arc::new(transfer::Transfers::default()) })
         .setup(|app| {
             if let Some(w) = app.get_webview_window("main") {

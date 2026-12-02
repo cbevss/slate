@@ -91,7 +91,7 @@
       extractTemp: (paths, password) => invoke("extract_temp", { paths, password: password || null }),
       props: (path) => invoke("file_props", { path }),
       convertTargets: (path) => invoke("convert_targets", { path }),
-      convert: (paths, to, onProgress) => job(invoke("convert_files", { paths, to }), onProgress),
+      convert: (paths, to, onProgress, max) => job(invoke("convert_files", { paths, to, max: max || null }), onProgress),
       cloudSet: (paths, keep) => invoke("cloud_set", { paths, keep }),
       networkDrive: (connect) => invoke("network_drive", { connect }),
       formatDrive: (drive) => invoke("format_drive", { drive }),
@@ -227,6 +227,7 @@
     async extractTemp(paths) { return paths; },
     async convertTargets(path) { return /[.](webp|png|jpe?g|gif|bmp|heic)$/i.test(path) ? { kind: "image", formats: ["png", "jpg", "webp", "gif", "bmp", "tiff", "ico"].filter((f) => !path.toLowerCase().endsWith("." + f)), needs: null } : /[.](mp4|mov|mkv)$/i.test(path) ? { kind: "video", formats: ["mp4", "mkv", "webm", "gif", "mp3"], needs: "Converting audio and video uses FFmpeg, a free tool. Install it, then try again:\nwinget install Gyan.FFmpeg" } : { kind: "none", formats: [], needs: null }; },
     async convert(paths, to) {
+      if (to === "same") to = "png";
       const out = paths.map((p) => { const dir = p.slice(0, p.lastIndexOf("\\")), stem = p.slice(p.lastIndexOf("\\") + 1).replace(/[.][^.]+$/, ""); F.insert(dir, { name: `${stem}.${to}`, dir: false, size: 4096, mtime: Date.now() }); return dir + "\\" + stem + "." + to; });
       return { id: 1, done: wait({ state: "done", out: out[out.length - 1], files_done: paths.length }, 300), cancel() {} };
     },

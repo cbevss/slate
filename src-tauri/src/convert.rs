@@ -95,7 +95,9 @@ pub fn targets(path: &str) -> Targets {
     none("none")
 }
 
-pub fn convert(app: AppHandle, paths: Vec<String>, to: String) -> u64 {
+/// `to` may be "same" (keep each file's format: for resizing or removing
+/// location and camera details). `max` shrinks images to fit that many pixels.
+pub fn convert(app: AppHandle, paths: Vec<String>, to: String, max: u32) -> u64 {
     crate::archive::run(app, "convert", move |m| {
         m.files_total.store(paths.len() as u64, Ordering::Relaxed);
         let mut last = String::new();
@@ -107,8 +109,12 @@ pub fn convert(app: AppHandle, paths: Vec<String>, to: String) -> u64 {
             m.file(&src.file_name().unwrap_or_default().to_string_lossy());
             let dir = src.parent().ok_or_else(|| Fail::Msg("No folder".into()))?;
             let stem = src.file_stem().unwrap_or_default().to_string_lossy().to_string();
-            let out = unique(dir, &format!("{stem}.{to}"), true);
-            let r = one(&src, &out, &to, m);
+            let src_ext = ext_of(&src);
+            let same = to == "same" || to == src_ext || (to == "jpg" && src_ext == "jpeg");
+            let fmt = if to == "same" { if src_ext == "jpeg" { "jpg".to_string() } else { src_ext.clone() } } else { to.clone() };
+            let name = if same { format!("{stem} ({}).{}", if max > 0 { format!("{max} px") } else { "clean".into() }, src_ext) } else { format!("{stem}.{fmt}") };
+            let out = unique(dir, &name, true);
+            let r = one(&src, &out, &fmt, m, max);
             if let Err(e) = r {
                 let _ = std::fs::remove_file(&out);
                 return Err(match e {
@@ -123,10 +129,10 @@ pub fn convert(app: AppHandle, paths: Vec<String>, to: String) -> u64 {
     })
 }
 
-fn one(src: &Path, out: &Path, to: &str, m: &Arc<Meter>) -> Result<(), Fail> {
+fn one(src: &Path, out: &Path, to: &str, m: &Arc<Meter>, max: u32) -> Result<(), Fail> {
     let t = targets(&src.to_string_lossy());
     match t.kind {
-        "image" => image_to(src, out, to),
+        "image" => image_to(src, out, if to == "jpeg" { "jpg" } else if to == "tif" { "tiff" } else { to }, max),
         "data" => data_to(src, out, to),
         "audio" | "video" => ffmpeg_to(src, out, to, m),
         "doc" => office_to(src, out, to),
@@ -137,7 +143,15 @@ fn one(src: &Path, out: &Path, to: &str, m: &Arc<Meter>) -> Result<(), Fail> {
 // ---------- images ----------
 
 fn load_image(src: &Path) -> Result<image::DynamicImage, Fail> {
-    match image::ImageReader::open(src).map_err(|e| Fail::Msg(e.to_string()))?.with_guessed_format().map_err(|e| Fail::Msg(e.to_string()))?.decode() {
+    use image::ImageDecoder;
+    let decoded = image::ImageReader::open(src).map_err(|e| Fail::Msg(e.to_string()))?.with_guessed_format().map_err(|e| Fail::Msg(e.to_string()))?.into_decoder().and_then(|mut d| {
+        // phones store "rotate me" in EXIF, which re-saving drops: apply it now
+        let o = d.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = image::DynamicImage::from_decoder(d)?;
+        img.apply_orientation(o);
+        Ok(img)
+    });
+    match decoded {
         Ok(i) => Ok(i),
         Err(e) => {
             #[cfg(windows)]
@@ -149,9 +163,12 @@ fn load_image(src: &Path) -> Result<image::DynamicImage, Fail> {
     }
 }
 
-fn image_to(src: &Path, out: &Path, to: &str) -> Result<(), Fail> {
+fn image_to(src: &Path, out: &Path, to: &str, max: u32) -> Result<(), Fail> {
     use image::ImageFormat as F;
-    let img = load_image(src)?;
+    let mut img = load_image(src)?;
+    if max > 0 && (img.width() > max || img.height() > max) {
+        img = img.resize(max, max, image::imageops::FilterType::Lanczos3);
+    }
     let msg = |e: image::ImageError| Fail::Msg(e.to_string());
     match to {
         // JPG has no transparency: flatten onto white, like most apps do
@@ -372,10 +389,13 @@ mod tests {
         img.save_with_format(&src, image::ImageFormat::WebP).unwrap();
         for to in ["png", "jpg", "ico", "bmp"] {
             let out = d.join(format!("pic.{to}"));
-            image_to(&src, &out, to).unwrap();
+            image_to(&src, &out, to, 0).unwrap();
             let back = image::open(&out).unwrap();
             assert_eq!((back.width(), back.height()), (6, 4), "{to}");
         }
+        let small = d.join("small.png");
+        image_to(&src, &small, "png", 3).unwrap();
+        assert_eq!(image::open(&small).unwrap().width(), 3);
         assert_eq!(targets(&src.to_string_lossy()).formats, vec!["png", "jpg", "gif", "bmp", "tiff", "ico"]);
         let _ = std::fs::remove_dir_all(&d);
     }

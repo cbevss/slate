@@ -53,6 +53,22 @@ pub struct Index {
     nodes: RwLock<Vec<Node>>,
     status: RwLock<Status>,
     busy: AtomicBool,
+    /// Changes seen since the last full build, so search is live in between.
+    live: RwLock<Live>,
+}
+
+#[derive(Default)]
+struct Live {
+    added: std::collections::HashMap<String, (String, bool)>, // path -> (lowercase name, dir)
+    removed: std::collections::HashSet<String>,
+}
+
+/// Paths not worth tracking live: temp files and caches churn constantly.
+fn noisy(p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy().to_lowercase();
+    ["\\appdata\\local\\temp", "\\appdata\\local\\microsoft", "\\appdata\\local\\packages", "\\$recycle.bin", "\\windows\\", "\\programdata\\", "/.cache/", "/proc/", "\\node_modules\\", "/node_modules/", "\\.git\\", "/.git/", "\\system volume information"]
+        .iter()
+        .any(|n| s.contains(n))
 }
 
 fn skip(name: &str, depth: usize) -> bool {
@@ -139,6 +155,7 @@ impl Index {
         let nodes = nodes.into_inner().unwrap();
         let count = nodes.len();
         *self.nodes.write().unwrap() = nodes;
+        *self.live.write().unwrap() = Live::default();
         *self.status.write().unwrap() = Status {
             building: false,
             count,
@@ -146,6 +163,51 @@ impl Index {
             built_at: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64),
         };
         self.busy.store(false, Ordering::SeqCst);
+    }
+
+    /// Note created, deleted and renamed paths between full builds.
+    pub fn changed(&self, paths: &[PathBuf]) {
+        let mut live = self.live.write().unwrap();
+        for p in paths {
+            if noisy(p) {
+                continue;
+            }
+            let ui = ui_path(p);
+            match fs::symlink_metadata(p) {
+                Ok(md) => {
+                    live.removed.remove(&ui);
+                    if live.added.len() < 100_000 {
+                        let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        live.added.insert(ui, (name, md.is_dir()));
+                    }
+                }
+                Err(_) => {
+                    live.added.remove(&ui);
+                    if live.removed.len() < 100_000 {
+                        live.removed.insert(ui);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Watch every root for changes and feed them to `changed`.
+    pub fn watch(self: &std::sync::Arc<Self>) {
+        use notify::{RecursiveMode, Watcher};
+        let me = self.clone();
+        let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Remove(_) | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))) {
+                    me.changed(&ev.paths);
+                }
+            }
+        });
+        let Ok(mut w) = w else { return };
+        for r in roots() {
+            let _ = w.watch(&r, RecursiveMode::Recursive);
+        }
+        // the watcher lives for the whole run
+        std::mem::forget(w);
     }
 
     fn path_of(nodes: &[Node], mut i: u32) -> String {
@@ -216,20 +278,40 @@ impl Index {
                 })
                 .collect();
         }
-        let total = found.len();
+        let live = self.live.read().unwrap();
+        // files added since the last build that match
+        let mut extra: Vec<Hit> = live
+            .added
+            .iter()
+            .filter(|(_, (lower, dir))| lower.contains(first.as_str()) && terms.iter().skip(1).all(|t| lower.contains(t.as_str())) && q.name_ok(lower, *dir))
+            .filter(|(path, _)| {
+                !q.needs_stat() || fs::metadata(os_path(path)).map(|md| q.meta_ok(md.len(), md.is_dir(), md.modified().ok(), SystemTime::now())).unwrap_or(false)
+            })
+            .map(|(path, (_, dir))| {
+                let pb = PathBuf::from(path);
+                Hit { name: pb.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), parent: pb.parent().map(ui_path).unwrap_or_default(), path: path.clone(), dir: *dir }
+            })
+            .collect();
+        extra.sort_by(|a, b| a.name.len().cmp(&b.name.len()));
+        let total = found.len() + extra.len();
         if found.len() > limit {
             found.select_nth_unstable(limit);
             found.truncate(limit);
         }
         found.sort_unstable();
-        let hits = found
-            .into_iter()
-            .map(|(_, _, _, i)| {
-                let n = &nodes[i as usize];
-                let path = Self::path_of(&nodes, i);
-                Hit { name: n.name.to_string(), parent: Self::path_of(&nodes, n.parent), path, dir: n.dir }
-            })
-            .collect();
+        let mut hits: Vec<Hit> = extra.into_iter().take(limit).collect();
+        hits.extend(
+            found
+                .into_iter()
+                .map(|(_, _, _, i)| {
+                    let n = &nodes[i as usize];
+                    let path = Self::path_of(&nodes, i);
+                    Hit { name: n.name.to_string(), parent: Self::path_of(&nodes, n.parent), path, dir: n.dir }
+                })
+                // gone since the last build
+                .filter(|h| !live.removed.contains(&h.path) && !live.added.contains_key(&h.path)),
+        );
+        hits.truncate(limit);
         Results { hits, total, ms: t0.elapsed().as_secs_f64() * 1000.0, indexed: nodes.len(), building }
     }
 }
@@ -412,5 +494,27 @@ mod query_tests {
         assert!(q.name_ok("x", true) && !q.name_ok("x.txt", false));
         let q = Query::parse("http://example.com");
         assert_eq!(q.terms, vec!["http://example.com"]);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn new_and_deleted_files_show_up_live() {
+        let idx = Index::default();
+        let p = std::env::temp_dir().join("slate-live-zebra-77.txt");
+        // temp is "noisy" on Windows, so use a folder next to it
+        let dir = std::env::temp_dir().parent().unwrap().parent().unwrap().join("slate-live-test");
+        let _ = fs::create_dir_all(&dir);
+        let p = if cfg!(windows) { dir.join("zebra-77.txt") } else { p };
+        fs::write(&p, "x").unwrap();
+        idx.changed(&[p.clone()]);
+        assert_eq!(idx.search("zebra-77", 10).hits.len(), 1);
+        fs::remove_file(&p).unwrap();
+        idx.changed(&[p.clone()]);
+        assert_eq!(idx.search("zebra-77", 10).hits.len(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

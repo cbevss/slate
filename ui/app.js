@@ -297,7 +297,11 @@
   }
   const LAYOUT_KEY = PICK ? "pickerLayout" : "layout";
   const S = {
-    tabs: startTabs().map((p) => newTab(p, FSX.real ? HOME : "E:\\Backups")),
+    tabs: (() => {
+      const pins = PICK ? [] : store.get("pinnedTabs", []);
+      const rest = startTabs().filter((p) => !pins.includes(p));
+      return [...pins.map((p) => Object.assign(newTab(p, FSX.real ? HOME : "E:\\Backups"), { pinned: true })), ...rest.map((p) => newTab(p, FSX.real ? HOME : "E:\\Backups"))];
+    })(),
     tab: 0,
     pane: 0,
     layout: store.get(LAYOUT_KEY, PICK ? "single" : "preview"),
@@ -310,7 +314,7 @@
   const tab = () => S.tabs[S.tab];
   const pane = (i = S.pane) => tab().panes[i];
   const visiblePanes = () => (S.layout === "dual" ? [0, 1] : [0]);
-  const saveTabs = () => { if (!PICK) store.set("tabs", S.tabs.map((t) => t.panes[0].path)); };
+  const saveTabs = () => { if (PICK) return; store.set("tabs", S.tabs.filter((t) => !t.pinned).map((t) => t.panes[0].path)); store.set("pinnedTabs", S.tabs.filter((t) => t.pinned).map((t) => t.panes[0].path)); };
 
   /* ---------- column filters (like Explorer's column header dropdowns) ---------- */
   const FCOLS = ["name", "mtime", "type", "size"];
@@ -370,14 +374,24 @@
     const box = $("#tabs");
     box.innerHTML = "";
     S.tabs.forEach((t, i) => {
-      const b = el("div", t.fresh ? "tab new" : "tab");
+      const b = el("div", (t.fresh ? "tab new" : "tab") + (t.pinned ? " pinned" : ""));
       t.fresh = false;
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", i === S.tab);
       b.tabIndex = i === S.tab ? 0 : -1;
       b.title = t.panes[0].path || "This PC";
-      b.innerHTML = `<span class="label">${esc(baseOf(t.panes[0].path))}</span><button class="close" aria-label="Close tab">${icon("x")}</button>`;
-      b.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(i); } };
+      b.innerHTML = t.pinned ? `${icon("pin")}<span class="label">${esc(baseOf(t.panes[0].path))}</span>` : `<span class="label">${esc(baseOf(t.panes[0].path))}</span><button class="close" aria-label="Close tab">${icon("x")}</button>`;
+      b.onmousedown = (e) => { if (e.button === 1 && !t.pinned) { e.preventDefault(); closeTab(i); } };
+      b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e, [[t.pinned ? "unpin" : "pin", t.pinned ? "Unpin tab" : "Pin tab", "pin", ""], ["dup", "Duplicate tab", "plus", ""], ...(t.pinned ? [] : [["close", "Close tab", "x", "Ctrl+W"]])], (a) => {
+        if (a === "close") return closeTab(i);
+        if (a === "dup") return addTab(t.panes[0].path);
+        t.pinned = a === "pin";
+        // pinned tabs sit at the left
+        const cur = S.tabs[S.tab];
+        S.tabs.sort((x, y) => (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0));
+        S.tab = S.tabs.indexOf(cur);
+        renderTabs();
+      }); };
       b.onclick = (e) => { if (e.target.closest(".close")) closeTab(i); else selectTab(i); };
       box.appendChild(b);
     });
@@ -390,6 +404,7 @@
   }
   function addTab(path) { const t = newTab(path || HOME, FSX.real ? HOME : "E:\\Backups"); t.fresh = true; S.tabs.push(t); selectTab(S.tabs.length - 1); }
   function closeTab(i) {
+    if (S.tabs[i] && S.tabs[i].pinned) return toast("Unpin the tab to close it (right-click it)");
     if (S.tabs.length === 1) { S.tabs[0] = newTab(HOME); S.tab = 0; return selectTab(0); }
     S.tabs.splice(i, 1);
     if (S.tab >= S.tabs.length) S.tab = S.tabs.length - 1;
@@ -570,6 +585,7 @@
     const rows = [];
     const drag = FSX.nativeDrag || bin ? "false" : "true";
     const grp = groupOf(p);
+    const noted = notes();
     let lastGroup = null;
     const ck = pref("checkboxes") && !PICK ? `<span class="ck" aria-hidden="true">${icon("check")}</span>` : "";
     for (let n = 0; n < list.length; n++) {
@@ -592,7 +608,7 @@
         rows.push(`<div class="${cls}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}" title="${esc(e.name)}"${anim ? ` style="animation-delay:${n * 10}ms"` : ""}>${ck}<div class="nm"><div class="th">${tileArt(e, view)}</div><span>${esc(shownName(e))}</span></div>${meta}</div>`);
         continue;
       }
-      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${ck}${fileIcon(e)}<span>${esc(shownName(e))}</span>${e.cloud ? CLOUD[e.cloud] : ""}</div><span class="sub c-mod num">${fmtDate(e.mtime)}</span>${created ? `<span class="sub c-cre num">${fmtDate(e.created)}</span>` : ""}<span class="sub c-type" title="${typeText}">${typeText}</span><span class="sub r num">${sz}</span></div>`);
+      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${ck}${fileIcon(e)}<span>${esc(shownName(e))}</span>${e.cloud ? CLOUD[e.cloud] : ""}${e.dir && noted[e.path] ? `<i class="cl" title="${esc(noted[e.path].slice(0, 120))}">${icon("doc")}</i>` : ""}</div><span class="sub c-mod num">${fmtDate(e.mtime)}</span>${created ? `<span class="sub c-cre num">${fmtDate(e.created)}</span>` : ""}<span class="sub c-type" title="${typeText}">${typeText}</span><span class="sub r num">${sz}</span></div>`);
     }
     h += rows.join("") + `</div>`;
     box.innerHTML = h;
@@ -890,12 +906,24 @@
   function selected(i = S.pane) { const p = pane(i); return rowsOf(i).filter((e) => p.sel.has(e.path)); }
   const HASHABLE = new Set(["iso", "img", "zip", "7z", "exe", "msi", "appimage", "rpm", "deb", "tar", "gz", "xz"]);
   let prevToken = 0;
+  // a short note on any folder, kept on this computer
+  const notes = () => store.get("notes", {});
+  function noteBox(path) {
+    if (!path || isVirtual(path) || arcOf(path)) return "";
+    return `<div class="note"><label for="note-t">${icon("doc")}Note for ${esc(baseOf(path))}</label><textarea id="note-t" data-p="${esc(path)}" rows="3" placeholder="Add a note to this folder" spellcheck="true">${esc(notes()[path] || "")}</textarea></div>`;
+  }
+  function wireNote() {
+    const t = $("#note-t"); if (!t) return;
+    t.oninput = () => { const n = notes(); const v = t.value.trim(); if (v) n[t.dataset.p] = t.value; else delete n[t.dataset.p]; store.set("notes", n); };
+    t.onkeydown = (e) => e.stopPropagation();
+  }
   function renderPreview() {
     if (S.layout !== "preview") return;
     const box = $("#prev"), sel = selected(0), token = ++prevToken;
     if (!sel.length) {
       const list = rowsOf(0);
-      box.innerHTML = `<div class="none">${icon("info")}<p style="margin-top:10px">Select a file to see its details.</p><p class="num" style="margin-top:4px;color:var(--text-3)">${plural(list.length, "item")} in ${esc(baseOf(pane(0).path))}</p></div>`;
+      box.innerHTML = `<div class="none">${icon("info")}<p style="margin-top:10px">Select a file to see its details.</p><p class="num" style="margin-top:4px;color:var(--text-3)">${plural(list.length, "item")} in ${esc(baseOf(pane(0).path))}</p></div>${noteBox(pane(0).path)}`;
+      wireNote();
       return;
     }
     if (sel.length > 1) {
@@ -916,6 +944,7 @@
         <h3>${esc(e.name)}</h3><div class="meta num"><span id="pv-size">${sz}</span> · ${k.label}</div>
         <dl class="kv num">${rows}</dl>
         <div class="acts">${isArchive(e) ? `<button class="btn primary" data-act="extracthere">${icon("extract")}Extract here</button><button class="btn" data-act="extractto">Extract to…</button><button class="btn" data-act="open">Open</button>` : `<button class="btn primary" data-act="open">${icon("open")}Open</button>${e.inside ? `<button class="btn" data-act="arcextract">Extract to…</button><button class="btn" data-act="arcextracthere">Extract here</button>` : e.drive || e.bin ? "" : `<button class="btn" data-act="copyto">Copy to…</button><button class="btn" data-act="moveto">Move to…</button>`}`}</div>${isArchive(e) ? `<div class="arch" id="pv-arch"><p class="sub">Looking inside…</p></div>` : ""}`;
+      if (e.dir && !e.drive && !e.inside) { box.insertAdjacentHTML("beforeend", noteBox(e.path)); wireNote(); }
       if (!e.dir && !e.drive && !e.bin && !e.inside) mediaPreview(e, token);
       if (!e.dir && !e.drive && !e.bin && !e.inside && FSX.real && WIN) FSX.props(e.path).then((props) => {
         const dl = $("#prev .kv");
@@ -1069,6 +1098,9 @@
       case "format": { const d = sel[0] && sel[0].drive; if (d) FSX.formatDrive(d.id).then(() => FSX.refreshDrives()).catch((x) => toast(err(x))); break; }
       case "cleanup": { const d = sel[0] && sel[0].drive; if (d) FSX.cleanDrive(d.id).catch((x) => toast(err(x))); break; }
       case "mapdrive": networkDrive(true); break;
+      case "usage": usageMap(sel.length === 1 && (sel[0].dir || sel[0].drive) ? sel[0].path : pane(i).path); break;
+      case "tidy": tidyUp(pane(i).path); break;
+      case "quicklook": quickLook(); break;
       case "convert": if (sel.length && sel.every((e) => !e.dir)) convertDialog(i, sel); break;
       case "cloudkeep": case "cloudfree": {
         const keep = name === "cloudkeep";
@@ -1246,6 +1278,23 @@
       $("#dlg-sub").textContent = groups.length ? `${plural(groups.length, "set")} of identical files in ${dir}. Removing the extra copies would free ${fmtSize(waste)}.` : `No duplicate files in ${dir}.`;
       $("#dlg-body").innerHTML = groups.length ? `<div class="dupes">${groups.slice(0, 80).map((g) => `<div class="grp"><div class="gh num">${plural(g.paths.length, "copy")} · ${fmtSize(g.size)} each</div>${g.paths.map((p) => `<button class="dp" data-p="${esc(p)}">${icon(kind({ name: p }).icon)}<span>${esc(p)}</span></button>`).join("")}</div>`).join("")}</div>` : "";
       $("#dlg-body").querySelectorAll(".dp").forEach((b) => (b.onclick = () => { closeScrim("#dlg-scrim"); reveal({ path: b.dataset.p, parent: parentOf(b.dataset.p), dir: false }); }));
+      if (groups.length) {
+        $("#dlg-ok").textContent = "Keep newest, remove the rest";
+        $("#dlg-cancel").hidden = false;
+        $("#dlg-ok").onclick = async () => {
+          closeScrim("#dlg-scrim");
+          const extra = [];
+          for (const g of groups) {
+            const withTime = await Promise.all(g.paths.map(async (x) => { const l = await load(parentOf(x)).catch(() => []); const e = l.find((y) => y.path === x); return [x, (e && e.mtime) || 0]; }));
+            withTime.sort((a, b) => b[1] - a[1]);
+            extra.push(...withTime.slice(1).map((w) => w[0]));
+          }
+          try { await FSX.trash(extra); } catch (x) { return toast(err(x)); }
+          S.undo.push({ label: "duplicate cleanup", undo: async () => { await FSX.restore(extra); await refresh([...new Set(extra.map(parentOf))]); } });
+          await refresh([...new Set(extra.map(parentOf))]);
+          toast(`Moved ${plural(extra.length, "duplicate")} to the ${BIN_NAME}, freeing ${fmtSize(waste)}`, "Undo");
+        };
+      }
     }).catch((e) => { $("#dlg-sub").textContent = err(e); $("#dlg-body").innerHTML = ""; });
   }
   async function undo() {
@@ -1356,8 +1405,16 @@
       });
     });
   }
+  // one transfer or job runs at a time; the rest wait their turn
+  S.queue = [];
+  function enqueue(label, start) {
+    S.queue.push(start);
+    toast(`${label}: waiting for the current transfer (${S.queue.length} in line)`);
+    if (S.xfer && $("#x-lbl")) $("#x-lbl").dataset.wait = S.queue.length;
+  }
+  function nextQueued() { const n = S.queue.shift(); if (n) setTimeout(n, 50); }
   async function runTransfer(mode, paths, dest, onConflict) {
-    if (S.xfer) return toast("Another transfer is running. Wait for it to finish, then try again.");
+    if (S.xfer) return enqueue(`${mode === "move" ? "Move" : "Copy"} ${plural(paths.length, "item")}`, () => runTransfer(mode, paths, dest, onConflict));
     if (!onConflict) {
       const clashes = await FSX.clashes(paths, dest).catch(() => []);
       if (clashes.length) {
@@ -1387,6 +1444,7 @@
     S.xfer = null;
     $("#xfer").classList.remove("on");
     $("#x-pause").innerHTML = icon("pause");
+    nextQueued();
     const touched = [dest, ...paths.map(parentOf)];
     await FSX.refreshDrives();
     await refresh([...touched, ...visiblePaths()]);
@@ -1438,7 +1496,7 @@
   /* ---------- archives ---------- */
   // one background job at a time shares the progress bar with transfers
   async function runJob(label, start, finish) {
-    if (S.xfer) return toast("Another transfer is running. Wait for it to finish, then try again.");
+    if (S.xfer) return enqueue(label, () => runJob(label, start, finish));
     let h, shown = false;
     S.xfer = true;
     try {
@@ -1448,7 +1506,7 @@
         $("#x-bar").style.width = pct.toFixed(1) + "%";
         $("#x-info").textContent = `${p.files_total ? `${p.files_done.toLocaleString()} of ${p.files_total.toLocaleString()} files` : fmtSize(p.done)}${p.current ? ` · ${p.current}` : ""}`;
       });
-    } catch (e) { S.xfer = null; return toast(err(e)); }
+    } catch (e) { S.xfer = null; nextQueued(); return toast(err(e)); }
     S.xfer = h;
     $("#x-cancel").onclick = () => h.cancel();
     const res = await h.done;
@@ -1457,6 +1515,7 @@
     $("#x-pause").hidden = false;
     renderStatus();
     await finish(res);
+    nextQueued();
   }
   function askPassword(name, wrong) {
     return new Promise((resolve) => {
@@ -1560,17 +1619,73 @@
     });
   }
 
+  /* ---------- what's using space ---------- */
+  async function usageMap(dir) {
+    if (!dir || isVirtual(dir) || arcOf(dir)) return toast("Open a drive or folder first");
+    modal({ title: `What's using space in ${baseOf(dir)}`, sub: "Measuring…", body: `<div class="usage busy">Adding up folder sizes…</div>`, ok: "Close", cancel: false, wide: true, onOk: () => {} });
+    const list = (await load(dir, true).catch(() => [])).filter((e) => !e.hidden || showHidden);
+    const sized = await Promise.all(list.map(async (e) => [e, e.dir ? await folderBytes(e.path) : e.size || 0]));
+    if ($("#dlg-scrim").hidden) return;
+    sized.sort((a, b) => b[1] - a[1]);
+    const total = sized.reduce((a, x) => a + x[1], 0) || 1;
+    const d = FSX.drives().find((x) => x.id === driveOf(dir));
+    $("#dlg-sub").textContent = `${fmtSize(total)} in ${plural(list.length, "item")}${d ? ` · ${fmtSize(d.free)} free on ${d.label}` : ""}`;
+    $("#dlg-body").innerHTML = `<div class="usage">${sized.slice(0, 40).map(([e, b]) => `<button class="ubar" data-p="${esc(e.path)}" data-dir="${e.dir ? 1 : ""}"><span class="un">${icon(e.dir ? "folder" : kind(e).icon)}<span>${esc(e.name)}</span></span><span class="ut"><i style="width:${Math.max(0.5, (b / total) * 100).toFixed(1)}%"></i></span><span class="us num">${fmtSize(b)} · ${Math.round((b / total) * 100)}%</span></button>`).join("")}${sized.length > 40 ? `<p class="more">and ${sized.length - 40} smaller items</p>` : ""}</div>`;
+    $("#dlg-body").querySelectorAll(".ubar").forEach((b) => (b.onclick = () => { closeScrim("#dlg-scrim"); if (b.dataset.dir) { go(S.pane, b.dataset.p).then(() => usageMap(b.dataset.p)); } else reveal({ path: b.dataset.p, parent: parentOf(b.dataset.p), dir: false }); }));
+  }
+
+  /* ---------- tidy up a folder (Downloads, say) ---------- */
+  const TIDY = [
+    ["Pictures", (e) => ["image"].includes(kind(e).icon)],
+    ["Videos", (e) => kind(e).icon === "video"],
+    ["Music", (e) => kind(e).icon === "audio"],
+    ["Documents", (e) => ["doc", "table"].includes(kind(e).icon)],
+    ["Archives", (e) => kind(e).icon === "archive" || kind(e).icon === "disc"],
+    ["Installers", (e) => kind(e).icon === "app" && /[.](exe|msi|appimage|deb|rpm)$/i.test(e.name)],
+  ];
+  async function tidyUp(dir) {
+    if (!dir || isVirtual(dir) || arcOf(dir)) return toast("Open a folder to tidy up");
+    const files = (await load(dir, true).catch(() => [])).filter((e) => !e.dir && !e.hidden);
+    const groups = TIDY.map(([name, test]) => [name, files.filter(test)]).filter(([, l]) => l.length);
+    const month = Date.now() - 30 * 86400000;
+    const oldInstallers = files.filter((e) => TIDY[5][1](e) && (e.mtime || 0) < month);
+    if (!groups.length) return toast("Nothing to tidy here");
+    modal({
+      title: `Tidy up ${baseOf(dir)}`, sub: "Move files into folders by type, inside this folder. Folders already here are left alone.", ok: "Tidy up", wide: true,
+      body: `<div class="tidy">${groups.map(([n, l]) => `<label class="trow"><input type="checkbox" data-g="${n}" checked><span><b>${n}</b> <small class="num">${plural(l.length, "file")} · ${fmtSize(l.reduce((a, e) => a + (e.size || 0), 0))}</small></span><small class="ex">${esc(l.slice(0, 3).map((e) => e.name).join(", "))}${l.length > 3 ? "…" : ""}</small></label>`).join("")}
+        ${oldInstallers.length ? `<label class="trow warn"><input type="checkbox" data-old="1"><span><b>Remove ${plural(oldInstallers.length, "old installer")}</b> <small class="num">${fmtSize(oldInstallers.reduce((a, e) => a + (e.size || 0), 0))}, older than a month</small></span><small class="ex">To the ${BIN_NAME} instead of Installers, so you can get them back.</small></label>` : ""}</div>`,
+      onOk: async () => {
+        const picked = new Set([...document.querySelectorAll(".tidy [data-g]:checked")].map((x) => x.dataset.g));
+        const dropOld = !!document.querySelector(".tidy [data-old]:checked");
+        if (dropOld) { try { await FSX.trash(oldInstallers.map((e) => e.path)); } catch (x) { toast(err(x)); } }
+        const gone = new Set(dropOld ? oldInstallers.map((e) => e.path) : []);
+        for (const [name, list] of groups) {
+          if (!picked.has(name)) continue;
+          const move = list.filter((e) => !gone.has(e.path)).map((e) => e.path);
+          if (!move.length) continue;
+          const here = (cache.get(dir) || []).find((e) => e.dir && e.name.toLowerCase() === name.toLowerCase());
+          let target = here && here.path;
+          if (!target) { try { target = await FSX.mkdir(dir, name); } catch (x) { toast(err(x)); continue; } }
+          runTransfer("move", move, target, "keep");
+        }
+        await refresh([dir]);
+      },
+    });
+  }
+
   /* ---------- convert ---------- */
-  const FORMAT_NAMES = { png: "PNG", jpg: "JPG", webp: "WebP", gif: "GIF", bmp: "BMP", tiff: "TIFF", ico: "Icon (ICO)", mp4: "MP4 video", mkv: "MKV video", webm: "WebM video", mov: "MOV video", mp3: "MP3 audio", wav: "WAV audio", flac: "FLAC audio", ogg: "OGG audio", m4a: "M4A audio", opus: "Opus audio", pdf: "PDF", docx: "Word (DOCX)", odt: "OpenDocument text", rtf: "Rich text (RTF)", txt: "Plain text", xlsx: "Excel (XLSX)", ods: "OpenDocument sheet", csv: "CSV", tsv: "TSV", json: "JSON", pptx: "PowerPoint (PPTX)", odp: "OpenDocument slides" };
-  const FORMAT_NOTES = { jpg: "Smaller; no transparency", png: "Lossless; keeps transparency", webp: "Small; keeps transparency", gif: "Video as an animation", ico: "Up to 256 px", mp3: "Keeps just the sound", wav: "Keeps just the sound", pdf: "For sharing and printing" };
+  const FORMAT_NAMES = { same: "Same format", png: "PNG", jpg: "JPG", webp: "WebP", gif: "GIF", bmp: "BMP", tiff: "TIFF", ico: "Icon (ICO)", mp4: "MP4 video", mkv: "MKV video", webm: "WebM video", mov: "MOV video", mp3: "MP3 audio", wav: "WAV audio", flac: "FLAC audio", ogg: "OGG audio", m4a: "M4A audio", opus: "Opus audio", pdf: "PDF", docx: "Word (DOCX)", odt: "OpenDocument text", rtf: "Rich text (RTF)", txt: "Plain text", xlsx: "Excel (XLSX)", ods: "OpenDocument sheet", csv: "CSV", tsv: "TSV", json: "JSON", pptx: "PowerPoint (PPTX)", odp: "OpenDocument slides" };
+  const FORMAT_NOTES = { same: "Resize, or remove location details", jpg: "Smaller; no transparency", png: "Lossless; keeps transparency", webp: "Small; keeps transparency", gif: "Video as an animation", ico: "Up to 256 px", mp3: "Keeps just the sound", wav: "Keeps just the sound", pdf: "For sharing and printing" };
   async function convertDialog(i, sel) {
     const t = await FSX.convertTargets(sel[0].path).catch(() => null);
     if (!t || !t.formats.length) return toast(`Slate can't convert ${sel.length === 1 ? sel[0].name : "these files"} yet.`);
     if (sel.some((e) => ext(e.name).toLowerCase() !== ext(sel[0].name).toLowerCase())) return toast("Choose files of one type to convert them together.");
-    let pick = t.formats[0];
+    const formats = t.kind === "image" ? ["same", ...t.formats] : t.formats;
+    let pick = formats[0], max = 0;
     const [needMsg, needCmd] = (t.needs || "").split("\n");
     const draw = () => {
-      $("#dlg-body").innerHTML = `<div class="fmts" role="radiogroup">${t.formats.map((f) => `<button class="choice" role="radio" aria-checked="${f === pick}" data-f="${f}"><b>${FORMAT_NAMES[f] || f.toUpperCase()}</b><span>.${f}${FORMAT_NOTES[f] ? " · " + FORMAT_NOTES[f] : ""}</span></button>`).join("")}</div>${t.needs ? `<div class="needs">${icon("warn")}<div><p>${esc(needMsg)}</p><code>${esc(needCmd || "")}</code><button class="btn sm" id="cv-copy">Copy command</button></div></div>` : ""}<p class="cvnote">The original stays as it is; the new file goes next to it.</p>`;
+      $("#dlg-body").innerHTML = `<div class="fmts" role="radiogroup">${formats.map((f) => `<button class="choice" role="radio" aria-checked="${f === pick}" data-f="${f}"><b>${FORMAT_NAMES[f] || f.toUpperCase()}</b><span>${f === "same" ? "" : "." + f + (FORMAT_NOTES[f] ? " · " : "")}${FORMAT_NOTES[f] || ""}</span></button>`).join("")}</div>${t.needs ? `<div class="needs">${icon("warn")}<div><p>${esc(needMsg)}</p><code>${esc(needCmd || "")}</code><button class="btn sm" id="cv-copy">Copy command</button></div></div>` : ""}${t.kind === "image" ? `<div class="cvsize"><span>Size</span><select class="ssel" id="cv-max" aria-label="Size">${[[0, "Keep the size"], [3840, "Fit 3840 px (4K)"], [2560, "Fit 2560 px"], [1920, "Fit 1920 px (Full HD)"], [1280, "Fit 1280 px"], [800, "Fit 800 px"], [480, "Fit 480 px"]].map(([v, l]) => `<option value="${v}"${v === max ? " selected" : ""}>${l}</option>`).join("")}</select></div><p class="cvnote">Location, camera and other hidden details are left out of the new picture. The original stays as it is; the new file goes next to it.</p>` : `<p class="cvnote">The original stays as it is; the new file goes next to it.</p>`}`;
+      const mx = $("#cv-max"); if (mx) mx.onchange = () => { max = +mx.value; };
       $("#dlg-body").querySelectorAll("[data-f]").forEach((b) => { b.onclick = () => { pick = b.dataset.f; draw(); $(`#dlg-body [data-f="${pick}"]`).focus(); }; b.ondblclick = () => { pick = b.dataset.f; $("#dlg-ok").click(); }; });
       const c = $("#cv-copy"); if (c) c.onclick = () => navigator.clipboard.writeText(needCmd).then(() => toast("Command copied. Paste it into Terminal."));
       $("#dlg-ok").disabled = !!t.needs;
@@ -1579,7 +1694,7 @@
       title: sel.length === 1 ? `Convert ${sel[0].name}` : `Convert ${plural(sel.length, "file")}`,
       sub: "Choose the new format.", body: "", ok: "Convert", wide: true,
       onOpen: () => { draw(); const f = $("#dlg-body [aria-checked=true]"); if (f) f.focus(); },
-      onOk: () => runJob(`Converting ${sel.length === 1 ? sel[0].name : plural(sel.length, "file")} to ${pick.toUpperCase()}`, (cb) => FSX.convert(sel.map((e) => e.path), pick, cb), async (res) => {
+      onOk: () => runJob(`${pick === "same" ? "Saving" : "Converting"} ${sel.length === 1 ? sel[0].name : plural(sel.length, "file")}${pick === "same" ? "" : " to " + pick.toUpperCase()}`, (cb) => FSX.convert(sel.map((e) => e.path), pick, cb, max), async (res) => {
         if (res.state === "cancelled") return toast("Conversion cancelled");
         if (res.state === "error") return toast(`Couldn't convert: ${res.error}`);
         const dir = parentOf(sel[0].path);
@@ -1676,7 +1791,7 @@
     if (p.path === "" && sel.length && sel[0].drive && WIN && FSX.real) {
       const d = sel[0].drive;
       return showMenu(ev, [["open", "Open", "open", "Enter"], ["newtab", "Open in new tab", "plus", ""], "-",
-        ...(d.icon === "usb" ? [["eject", "Eject", "eject", ""]] : []), ["renamedrive", "Rename…", "rename", ""], ["cleanup", "Clean up…", "drive", "", d.icon === "net"], ["format", "Format…", "warn", "", d.id.toUpperCase() === "C:" || d.icon === "net"], "-",
+        ...(d.icon === "usb" ? [["eject", "Eject", "eject", ""]] : []), ["usage", "What's using space?", "drive", ""], ["renamedrive", "Rename…", "rename", ""], ["cleanup", "Clean up…", "drive", "", d.icon === "net"], ["format", "Format…", "warn", "", d.id.toUpperCase() === "C:" || d.icon === "net"], "-",
         ["properties", "Properties", "info", "Alt+Enter"]], (a) => act(a, i));
     }
     if (p.path === "" && !sel.length && WIN && FSX.real) {
@@ -1689,11 +1804,11 @@
       ? [["open", "Open", "open", "Enter"], ...(one && !dir && shell ? [["openwith", "Open with…", "app", ""]] : []), ...(dir ? [["newtab", "Open in new tab", "plus", ""], ["bookmark", "Add to bookmarks", "star", ""]] : []), "-",
         ...(arch ? [["extracthere", "Extract here", "extract", ""], ["extractfolder", `Extract to “${esc(stem)}”`, "extract", ""], ["extractto", "Extract to…", "extract", ""], "-"] : []),
         ["cut", "Cut", "cut", "Ctrl+X"], ["copy", "Copy", "copy", "Ctrl+C"], ["copyto", "Copy to…", "copy", ""], ["moveto", "Move to…", "move", ""], ["copypath", one ? "Copy path" : "Copy paths", "doc", ""], "-",
-        ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [...(sel.every((e) => !e.dir) ? [["convert", "Convert…", "swap", ""]] : []), ["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
+        ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [...(sel.every((e) => !e.dir) ? [["convert", "Convert…", "swap", ""]] : []), ["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["usage", "What's using space?", "drive", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
         ...(sel.some((e) => e.cloud) ? [["cloudkeep", "Always keep on this device", "download", "", sel.every((e) => e.cloud === "pinned")], ["cloudfree", "Free up space", "cloud", "", sel.every((e) => e.cloud === "online")], "-"] : []),
         ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"], ...more]
       : [["new", "New", "plus", "›", !p.path], ["paste", "Paste", "paste", "Ctrl+V", !p.path || (!FSX.real && !S.clip)], "-",
-        ["terminal", "Open in Terminal", "terminal", "", !p.path || isVirtual(p.path)], "-",
+        ["terminal", "Open in Terminal", "terminal", "", !p.path || isVirtual(p.path)], ["usage", "What's using space?", "drive", "", !p.path || isVirtual(p.path)], ["tidy", "Tidy up this folder…", "folder", "", !p.path || isVirtual(p.path)], "-",
         ["sizes", "Calculate folder sizes", "drive", ""], ["dupes", "Find duplicates here", "copy", ""], ["selectall", "Select all", "copy", "Ctrl+A"], ["invert", "Invert selection", "check", ""], ...more];
     showMenu(ev, items, (a) => (a === "new" ? showNewMenu(ev, i) : act(a, i)));
   }
@@ -1701,12 +1816,21 @@
 
   /* ---------- command palette ---------- */
   let palSel = 0, palItems = [], palSeq = 0;
+  const SEL_ACTIONS = [
+    ["Quick Look", "quicklook", "info"], ["Open", "open", "open"],
+    ["Convert…", "convert", "swap", (s) => s.every((e) => !e.dir)], ["Compress to ZIP", "compress", "archive"],
+    ["Extract here", "extracthere", "extract", (s) => s.length === 1 && isArchive(s[0])],
+    ["Rename", "rename", "rename"], ["Copy to…", "copyto", "copy"], ["Move to…", "moveto", "move"],
+    ["Copy path", "copypath", "doc"], ["Create shortcut", "shortcut", "link"], ["Delete", "delete", "trash"],
+    ["What's using space?", "usage", "drive", (s) => s.length === 1 && s[0].dir],
+    ["Properties", "properties", "info", () => WIN && FSX.real],
+  ];
   const ACTIONS = [
     ["Single pane layout", () => setLayout("single"), "l-single", "Ctrl+1"], ["Two panes layout", () => setLayout("dual"), "l-dual", "Ctrl+2"],
     ["Layout with preview", () => setLayout("preview"), "l-prev", "Ctrl+3"], ["New tab", () => addTab(pane().path), "plus", "Ctrl+T"],
     ["New folder", () => act("newfolder"), "newfolder", "Ctrl+Shift+N"], ["New text document", () => newFile(S.pane, ".txt"), "doc", ""], ["Undo", () => undo(), "back", "Ctrl+Z"],
     [`Open the ${BIN_NAME}`, () => go(S.pane, BIN), "trash", ""], ["Recent files", () => go(S.pane, RECENT), "clock", ""],
-    ["Open in Terminal", () => act("terminal"), "terminal", ""], ["Map network drive", () => networkDrive(true), "net", ""], ["Disconnect network drive", () => networkDrive(false), "net", ""],
+    ["Open in Terminal", () => act("terminal"), "terminal", ""], ["What's using space here?", () => act("usage"), "drive", ""], ["Tidy up this folder", () => act("tidy"), "folder", ""], ["Map network drive", () => networkDrive(true), "net", ""], ["Disconnect network drive", () => networkDrive(false), "net", ""],
     ...GROUPS.map(([g, l]) => [g === "none" ? "Don't group" : `Group by ${l.toLowerCase()}`, () => { store.set("pref.group", g); visiblePanes().forEach((x) => renderPane(x)); renderChrome(); }, "v-details", ""]), ["Invert selection", () => act("invert"), "check", ""], ["Create shortcut", () => act("shortcut"), "link", ""], [`Empty the ${BIN_NAME}`, async () => { await load(BIN, true).catch(() => []); const l = cache.get(BIN) || []; if (!l.length) return toast(`The ${BIN_NAME} is already empty`); binPurge(S.pane, l, true); }, "trash", ""],
     ["Show or hide hidden files", () => toggleHidden(), "info", "Ctrl+H"], ["Calculate folder sizes", () => act("sizes"), "drive", ""],
     ["Find duplicate files in this folder", () => act("dupes"), "copy", ""], ["Rebuild the search index", () => { FSX.reindex(); toast("Rebuilding the search index in the background"); }, "search", ""],
@@ -1732,6 +1856,8 @@
     const res = ql ? await FSX.search(q).catch(() => ({ hits: [], total: 0, ms: 0 })) : { hits: [], total: 0, ms: 0 };
     if (seq !== palSeq) return;
     const acts = ACTIONS.filter((a) => !ql || a[0].toLowerCase().includes(ql));
+    const sel = PICK ? [] : selected();
+    const selActs = sel.length ? SEL_ACTIONS.filter(([l, a, , ok]) => (!ok || ok(sel)) && (!ql || l.toLowerCase().includes(ql))) : [];
     palItems = [];
     const ul = $("#pal-list"); ul.innerHTML = "";
     const first = ql.split(/\s+/).find((w) => !w.includes(":")) || "";
@@ -1743,6 +1869,10 @@
       li.onclick = () => { palSel = n; runPal(); };
       ul.appendChild(li); return li;
     };
+    if (selActs.length) {
+      ul.appendChild(el("li", "grp", sel.length === 1 ? `For ${esc(sel[0].name)}` : `For the ${sel.length} selected`));
+      selActs.forEach(([l, a, ic]) => palItems.push({ run: () => act(a), li: addLi(`${icon(ic)}<span class="t">${mark(l)}</span><span class="w"></span>`) }));
+    }
     if (!ql) {
       ul.appendChild(el("li", "grp", "Search filters (combine them with words)"));
       [["type:image", "Photos and pictures"], ["type:video", "Videos"], ["ext:pdf", "Files ending in .pdf"], ["size:>1gb", "Bigger than 1 GB"], ["modified:week", "Changed in the last 7 days"], ["type:folder", "Only folders"]].forEach(([f, d]) => {

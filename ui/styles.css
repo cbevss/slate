@@ -615,3 +615,39 @@ kbd { font: 11px/1 inherit; font-family: inherit; border: 1px solid var(--border
 .needs code { display: block; margin-bottom: 8px; font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
 .needs .btn.sm { margin-left: 0; }
 .cvnote { margin-top: 12px; color: var(--text-3); font-size: 12px; }
+
+/* pinned tabs */
+.tab.pinned { flex: 0 0 auto; max-width: 150px; min-width: 0; gap: 6px; padding-right: 12px; }
+.tab.pinned > svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
+
+/* what's using space */
+.usage { display: grid; gap: 2px; max-height: 52vh; overflow: auto; }
+.usage.busy { color: var(--text-2); padding: 12px 0; }
+.ubar { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 130px; gap: 12px; align-items: center; padding: 6px 8px; border-radius: 7px; text-align: left; }
+.ubar:hover { background: var(--select); }
+.ubar .un { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.ubar .un svg { width: 16px; height: 16px; flex: none; color: var(--text-2); }
+.ubar .un span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ubar .ut { height: 6px; border-radius: 3px; background: var(--ground); overflow: hidden; }
+.ubar .ut i { display: block; height: 100%; background: var(--text-2); border-radius: 3px; }
+.ubar .us { color: var(--text-2); text-align: right; font-size: 12px; }
+.usage .more { color: var(--text-3); padding: 6px 8px; }
+
+/* tidy up */
+.tidy { display: grid; gap: 6px; }
+.trow { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; padding: 10px 12px; border-radius: var(--r-item); border: 1px solid var(--border); background: var(--ground); cursor: pointer; }
+.trow input { grid-row: span 2; margin-top: 3px; }
+.trow b { font-weight: 500; }
+.trow small { color: var(--text-3); }
+.trow .ex { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow.warn { border-style: dashed; }
+
+/* folder notes */
+.note { margin: 12px; display: grid; gap: 6px; }
+.note label { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; font-weight: 600; }
+.note label svg { width: 13px; height: 13px; }
+.note textarea { width: 100%; resize: vertical; min-height: 64px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--ground); color: var(--text); font: inherit; outline: none; user-select: text; }
+.note textarea:focus { border-color: var(--focus); }
+
+/* convert: size */
+.cvsize { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: var(--text-2); }

@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "0.1.9"
+version = "0.2.0"
 description = "Slate: a fast, clean file explorer for Windows and Linux"
 authors = ["Slate contributors"]
 license = "MIT"
@@ -37,6 +37,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 notify = "8.2.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+tauri-plugin-window-state = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
