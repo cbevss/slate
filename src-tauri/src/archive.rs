@@ -128,12 +128,12 @@ pub fn cancel(id: u64) {
 }
 
 /// Shared counters a job updates and a reporter thread sends to the UI.
-struct Meter {
+pub(crate) struct Meter {
     cancel: Arc<AtomicBool>,
-    done: AtomicU64,
-    total: AtomicU64,
-    files_done: AtomicU64,
-    files_total: AtomicU64,
+    pub(crate) done: AtomicU64,
+    pub(crate) total: AtomicU64,
+    pub(crate) files_done: AtomicU64,
+    pub(crate) files_total: AtomicU64,
     skipped: AtomicU64,
     current: Mutex<String>,
 }
@@ -150,13 +150,13 @@ impl Meter {
             current: Mutex::new(String::new()),
         })
     }
-    fn cancelled(&self) -> bool {
+    pub(crate) fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
     fn check(&self) -> Result<(), Fail> {
         if self.cancelled() { Err(Fail::Cancelled) } else { Ok(()) }
     }
-    fn file(&self, name: &str) {
+    pub(crate) fn file(&self, name: &str) {
         if let Ok(mut c) = self.current.try_lock() {
             c.clear();
             c.push_str(name);
@@ -197,7 +197,7 @@ fn msg(e: impl std::fmt::Display) -> Fail {
 }
 
 /// Run `work` on a background thread, reporting progress as "job" events.
-fn run(app: AppHandle, kind: &'static str, work: impl FnOnce(&Arc<Meter>) -> Result<String, Fail> + Send + 'static) -> u64 {
+pub(crate) fn run(app: AppHandle, kind: &'static str, work: impl FnOnce(&Arc<Meter>) -> Result<String, Fail> + Send + 'static) -> u64 {
     let (id, cancel) = new_job();
     let meter = Meter::new(cancel);
     std::thread::spawn(move || {

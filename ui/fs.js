@@ -90,6 +90,8 @@
       extract: (path, dest, smart, password, onProgress, items) => job(invoke("extract", { path, dest, smart, password: password || null, items: items || null }), onProgress),
       extractTemp: (paths, password) => invoke("extract_temp", { paths, password: password || null }),
       props: (path) => invoke("file_props", { path }),
+      convertTargets: (path) => invoke("convert_targets", { path }),
+      convert: (paths, to, onProgress) => job(invoke("convert_files", { paths, to }), onProgress),
       cloudSet: (paths, keep) => invoke("cloud_set", { paths, keep }),
       networkDrive: (connect) => invoke("network_drive", { connect }),
       formatDrive: (drive) => invoke("format_drive", { drive }),
@@ -223,6 +225,11 @@
       return wait({ format: "ZIP archive", files: 3, dirs: 1, bytes: 5242880, encrypted: false, top: [n], items: [{ name: n, dir: true, size: 0 }, { name: n + "/readme.txt", dir: false, size: 2048 }, { name: n + "/setup.exe", dir: false, size: 4194304 }, { name: n + "/data.bin", dir: false, size: 1046528 }] }, 80);
     },
     async extractTemp(paths) { return paths; },
+    async convertTargets(path) { return /[.](webp|png|jpe?g|gif|bmp|heic)$/i.test(path) ? { kind: "image", formats: ["png", "jpg", "webp", "gif", "bmp", "tiff", "ico"].filter((f) => !path.toLowerCase().endsWith("." + f)), needs: null } : /[.](mp4|mov|mkv)$/i.test(path) ? { kind: "video", formats: ["mp4", "mkv", "webm", "gif", "mp3"], needs: "Converting audio and video uses FFmpeg, a free tool. Install it, then try again:\nwinget install Gyan.FFmpeg" } : { kind: "none", formats: [], needs: null }; },
+    async convert(paths, to) {
+      const out = paths.map((p) => { const dir = p.slice(0, p.lastIndexOf("\\")), stem = p.slice(p.lastIndexOf("\\") + 1).replace(/[.][^.]+$/, ""); F.insert(dir, { name: `${stem}.${to}`, dir: false, size: 4096, mtime: Date.now() }); return dir + "\\" + stem + "." + to; });
+      return { id: 1, done: wait({ state: "done", out: out[out.length - 1], files_done: paths.length }, 300), cancel() {} };
+    },
     async cloudSet() { throw new Error("Install the Slate app on Windows to manage OneDrive files."); },
     async props() { return [["Dimensions", "4032 x 3024"], ["Date taken", "12/11/2026 14:02"], ["Camera", "Pixel 9"]]; },
     async networkDrive() { throw new Error("Install the Slate app on Windows to map network drives."); },

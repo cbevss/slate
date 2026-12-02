@@ -3,6 +3,7 @@ mod fsops;
 mod icons;
 mod index;
 mod archive;
+mod convert;
 mod more;
 mod extras;
 mod picker;
@@ -205,6 +206,16 @@ fn watch(paths: Vec<String>) {
 #[tauri::command]
 async fn recent_files() -> Result<Vec<more::Recent>, String> {
     blocking(|| more::recent(120)).await
+}
+
+#[tauri::command]
+async fn convert_targets(path: String) -> Result<convert::Targets, String> {
+    blocking(move || convert::targets(&path)).await
+}
+
+#[tauri::command]
+fn convert_files(app: tauri::AppHandle, paths: Vec<String>, to: String) -> u64 {
+    convert::convert(app, paths, to)
 }
 
 #[tauri::command]
@@ -554,7 +565,7 @@ pub fn run() {
             clip_set, clip_get, clip_save, key_state, drag_out, shell_menu, properties, open_with,
             archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file,
             clashes, watch, recent_files, eject, open_terminal, create_shortcut, read_text, extract_temp,
-            file_props, network_drive, format_drive, rename_drive, clean_drive, cloud_set, gallery
+            file_props, network_drive, format_drive, rename_drive, clean_drive, cloud_set, gallery, convert_targets, convert_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running Slate");

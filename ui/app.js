@@ -352,7 +352,8 @@
     const text = (f.text || "").toLowerCase();
     const list = baseList(p).filter((e) => FCOLS.every((c) => !f[c] || !f[c].size || f[c].has(bucket(c, e))) && (!text || e.name.toLowerCase().includes(text)));
     const { key, dir } = p.sort;
-    const firstFolders = pref("foldersFirst");
+    // like Explorer, folders lead only for name and type sorts; by date or size, newest or biggest comes first
+    const firstFolders = pref("foldersFirst") && (key === "name" || key === "type");
     const val = (e) => key === "ctime" ? e.created || 0 : key === "size" ? (e.dir ? sizes.get(e.path) ?? -1 : e.size) : key === "mtime" ? e.mtime || 0 : key === "type" ? kind(e).label : e.name.toLowerCase();
     const g = groupOf(p);
     const order = g ? bucketOrder(g, list.map((e) => bucket(g, e))) : null;
@@ -1068,6 +1069,7 @@
       case "format": { const d = sel[0] && sel[0].drive; if (d) FSX.formatDrive(d.id).then(() => FSX.refreshDrives()).catch((x) => toast(err(x))); break; }
       case "cleanup": { const d = sel[0] && sel[0].drive; if (d) FSX.cleanDrive(d.id).catch((x) => toast(err(x))); break; }
       case "mapdrive": networkDrive(true); break;
+      case "convert": if (sel.length && sel.every((e) => !e.dir)) convertDialog(i, sel); break;
       case "cloudkeep": case "cloudfree": {
         const keep = name === "cloudkeep";
         FSX.cloudSet(sel.map((e) => e.path), keep).then(() => { toast(keep ? "Downloading, and keeping on this device" : "Freeing up space. Files stay in the cloud."); [800, 3000].forEach((ms) => setTimeout(() => refresh([pane(i).path]), ms)); }, (x) => toast(err(x)));
@@ -1558,6 +1560,38 @@
     });
   }
 
+  /* ---------- convert ---------- */
+  const FORMAT_NAMES = { png: "PNG", jpg: "JPG", webp: "WebP", gif: "GIF", bmp: "BMP", tiff: "TIFF", ico: "Icon (ICO)", mp4: "MP4 video", mkv: "MKV video", webm: "WebM video", mov: "MOV video", mp3: "MP3 audio", wav: "WAV audio", flac: "FLAC audio", ogg: "OGG audio", m4a: "M4A audio", opus: "Opus audio", pdf: "PDF", docx: "Word (DOCX)", odt: "OpenDocument text", rtf: "Rich text (RTF)", txt: "Plain text", xlsx: "Excel (XLSX)", ods: "OpenDocument sheet", csv: "CSV", tsv: "TSV", json: "JSON", pptx: "PowerPoint (PPTX)", odp: "OpenDocument slides" };
+  const FORMAT_NOTES = { jpg: "Smaller; no transparency", png: "Lossless; keeps transparency", webp: "Small; keeps transparency", gif: "Video as an animation", ico: "Up to 256 px", mp3: "Keeps just the sound", wav: "Keeps just the sound", pdf: "For sharing and printing" };
+  async function convertDialog(i, sel) {
+    const t = await FSX.convertTargets(sel[0].path).catch(() => null);
+    if (!t || !t.formats.length) return toast(`Slate can't convert ${sel.length === 1 ? sel[0].name : "these files"} yet.`);
+    if (sel.some((e) => ext(e.name).toLowerCase() !== ext(sel[0].name).toLowerCase())) return toast("Choose files of one type to convert them together.");
+    let pick = t.formats[0];
+    const [needMsg, needCmd] = (t.needs || "").split("\n");
+    const draw = () => {
+      $("#dlg-body").innerHTML = `<div class="fmts" role="radiogroup">${t.formats.map((f) => `<button class="choice" role="radio" aria-checked="${f === pick}" data-f="${f}"><b>${FORMAT_NAMES[f] || f.toUpperCase()}</b><span>.${f}${FORMAT_NOTES[f] ? " · " + FORMAT_NOTES[f] : ""}</span></button>`).join("")}</div>${t.needs ? `<div class="needs">${icon("warn")}<div><p>${esc(needMsg)}</p><code>${esc(needCmd || "")}</code><button class="btn sm" id="cv-copy">Copy command</button></div></div>` : ""}<p class="cvnote">The original stays as it is; the new file goes next to it.</p>`;
+      $("#dlg-body").querySelectorAll("[data-f]").forEach((b) => { b.onclick = () => { pick = b.dataset.f; draw(); $(`#dlg-body [data-f="${pick}"]`).focus(); }; b.ondblclick = () => { pick = b.dataset.f; $("#dlg-ok").click(); }; });
+      const c = $("#cv-copy"); if (c) c.onclick = () => navigator.clipboard.writeText(needCmd).then(() => toast("Command copied. Paste it into Terminal."));
+      $("#dlg-ok").disabled = !!t.needs;
+    };
+    modal({
+      title: sel.length === 1 ? `Convert ${sel[0].name}` : `Convert ${plural(sel.length, "file")}`,
+      sub: "Choose the new format.", body: "", ok: "Convert", wide: true,
+      onOpen: () => { draw(); const f = $("#dlg-body [aria-checked=true]"); if (f) f.focus(); },
+      onOk: () => runJob(`Converting ${sel.length === 1 ? sel[0].name : plural(sel.length, "file")} to ${pick.toUpperCase()}`, (cb) => FSX.convert(sel.map((e) => e.path), pick, cb), async (res) => {
+        if (res.state === "cancelled") return toast("Conversion cancelled");
+        if (res.state === "error") return toast(`Couldn't convert: ${res.error}`);
+        const dir = parentOf(sel[0].path);
+        await refresh([dir]);
+        const out = res.out;
+        S.undo.push({ label: "convert", undo: async () => { await FSX.trash([out]); await refresh([dir]); } });
+        if (sel.length === 1) selectNew(i, out);
+        toast(sel.length === 1 ? `Converted to ${nameOf(out)}` : `Converted ${plural(res.files_done || sel.length, "file")} to ${pick.toUpperCase()}`, sel.length === 1 ? "Undo" : undefined);
+      }),
+    });
+  }
+
   /* ---------- drives ---------- */
   function renameDrive(d) {
     modal({
@@ -1655,7 +1689,7 @@
       ? [["open", "Open", "open", "Enter"], ...(one && !dir && shell ? [["openwith", "Open with…", "app", ""]] : []), ...(dir ? [["newtab", "Open in new tab", "plus", ""], ["bookmark", "Add to bookmarks", "star", ""]] : []), "-",
         ...(arch ? [["extracthere", "Extract here", "extract", ""], ["extractfolder", `Extract to “${esc(stem)}”`, "extract", ""], ["extractto", "Extract to…", "extract", ""], "-"] : []),
         ["cut", "Cut", "cut", "Ctrl+X"], ["copy", "Copy", "copy", "Ctrl+C"], ["copyto", "Copy to…", "copy", ""], ["moveto", "Move to…", "move", ""], ["copypath", one ? "Copy path" : "Copy paths", "doc", ""], "-",
-        ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
+        ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [...(sel.every((e) => !e.dir) ? [["convert", "Convert…", "swap", ""]] : []), ["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
         ...(sel.some((e) => e.cloud) ? [["cloudkeep", "Always keep on this device", "download", "", sel.every((e) => e.cloud === "pinned")], ["cloudfree", "Free up space", "cloud", "", sel.every((e) => e.cloud === "online")], "-"] : []),
         ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"], ...more]
       : [["new", "New", "plus", "›", !p.path], ["paste", "Paste", "paste", "Ctrl+V", !p.path || (!FSX.real && !S.clip)], "-",
@@ -1845,7 +1879,7 @@
     h += row("Open archives like folders", "Double-click a ZIP, 7z, RAR or TAR file to look inside, as in Explorer.", sw("openArchives", pref("openArchives"), "Open archives like folders"));
     h += row("Item check boxes", "Tick items to select several without holding Ctrl.", sw("checkboxes", pref("checkboxes"), "Item check boxes"));
     h += row("Show file extensions", "When off, extensions of common file types are hidden, as in Explorer.", sw("exts", pref("exts"), "Show file extensions"));
-    h += row("Keep folders above files", "Whichever column you sort by.", sw("foldersFirst", pref("foldersFirst"), "Keep folders above files"));
+    h += row("Keep folders above files", "When sorting by name or type. Sorting by date or size mixes them in, so the newest or biggest comes first.", sw("foldersFirst", pref("foldersFirst"), "Keep folders above files"));
     h += row(`Ask before moving to the ${bin}`, "Deleting can always be undone with Ctrl+Z.", sw("confirmTrash", pref("confirmTrash"), `Ask before moving to the ${bin}`));
     h += `</section><section><h3>Appearance</h3>`;
     if (WIN) h += row("File icons", "", seg("icons", pref("icons"), "File icons", [["system", "Windows icons"], ["slate", "Slate icons"]]));

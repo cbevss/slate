@@ -51,6 +51,8 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
   height: 100vh;
   display: grid;
   grid-template-rows: 44px 52px minmax(0, 1fr) 44px;
+  /* one column that can always shrink to the window, whatever's in it */
+  grid-template-columns: minmax(0, 1fr);
   padding: 0 var(--gutter) var(--gutter);
   row-gap: var(--gutter);
 }
@@ -63,10 +65,10 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 }
 
 /* tab row */
-.tabrow { display: flex; align-items: flex-end; gap: 4px; padding-left: 2px; }
-.tabs { display: flex; align-items: flex-end; gap: 4px; min-width: 0; overflow: hidden; }
+.tabrow { display: flex; align-items: flex-end; gap: 4px; padding-left: 2px; min-width: 0; }
+.tabs { display: flex; align-items: flex-end; gap: 4px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
 .tab {
-  height: 34px; max-width: 220px; min-width: 96px;
+  height: 34px; max-width: 220px; min-width: 44px; flex: 0 1 220px;
   display: flex; align-items: center; gap: 8px;
   padding: 0 8px 0 12px;
   border-radius: 10px; border: 1px solid transparent;
@@ -79,19 +81,25 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .tab .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
 .tab .close { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--text-3); opacity: 0; }
 .tab:hover .close, .tab[aria-selected="true"] .close { opacity: 1; }
+.tab:not([aria-selected="true"]):not(:hover) .close { display: none; }
+.tab { padding-right: 6px; }
+.tab .label { min-width: 0; }
 .tab .close:hover { background: #262626; color: var(--text); }
 .tab .close svg { width: 13px; height: 13px; }
 @keyframes tab-in { from { opacity: 0; transform: translateY(6px); } }
 .newtab { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--text-3); }
 .newtab:hover { background: var(--hover); color: var(--text); }
-.drag { flex: 1; align-self: stretch; }
+.drag { flex: 1 1 24px; min-width: 24px; align-self: stretch; }
+.newtab, .winctl { flex: none; }
 .winctl { display: flex; align-self: stretch; margin-right: calc(var(--gutter) * -1); }
 .winctl button { width: 46px; display: grid; place-items: center; color: var(--text-2); }
 .winctl button:hover { background: #1a1a1a; color: var(--text); }
 .winctl button.x:hover { background: #3d3d3d; color: var(--text); }
 
 /* toolbar */
-.toolbar { display: flex; align-items: center; gap: 4px; padding: 7px 8px; }
+.toolbar { display: flex; align-items: center; gap: 4px; padding: 7px 8px; min-width: 0; }
+.toolbar > * { flex-shrink: 0; }
+.toolbar > .path { flex-shrink: 1; }
 .ib {
   width: 34px; height: 34px; border-radius: 9px;
   display: grid; place-items: center; color: #d6d6d6;
@@ -118,7 +126,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
   width: 300px; height: 36px; margin-left: 4px;
   border-radius: 10px; border: 1px solid var(--border); background: var(--ground);
   display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; color: var(--text-2);
-  white-space: nowrap; flex: none;
+  white-space: nowrap; flex: 0 1 300px !important; min-width: 40px; overflow: hidden;
   transition: border-color 160ms, color 160ms;
 }
 .search:hover { border-color: var(--ring); color: #bdbdbd; }
@@ -598,3 +606,12 @@ kbd { font: 11px/1 inherit; font-family: inherit; border: 1px solid var(--border
 .qbody audio { margin-top: 16px; width: min(480px, 80%); }
 .qbig svg { width: 120px; height: 120px; color: var(--text-2); }
 @keyframes fade { from { opacity: 0; } }
+
+/* convert */
+.fmts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+.needs { display: flex; gap: 10px; margin-top: 12px; padding: 12px; border-radius: var(--r-item); border: 1px solid var(--focus); background: var(--raised); }
+.needs > svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.needs p { color: var(--text-2); margin-bottom: 6px; }
+.needs code { display: block; margin-bottom: 8px; font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
+.needs .btn.sm { margin-left: 0; }
+.cvnote { margin-top: 12px; color: var(--text-3); font-size: 12px; }

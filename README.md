@@ -62,6 +62,7 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - **Compress to ZIP**, storing photos, videos and other already-compressed files as-is so it's fast.
 
 **Extras**
+- **Convert** (right-click): turn a picture into PNG, JPG, WebP, GIF, BMP, TIFF or an icon, or CSV/TSV/JSON into each other, with nothing to install. Audio and video convert with FFmpeg, documents (to PDF and more) with LibreOffice, when installed. The original stays; the new file appears next to it.
 - Dual-pane mode (Ctrl+2) and a preview layout (Ctrl+3). Panels glide between layouts, and the splitters resize and remember their widths.
 - Command palette (Ctrl+K) for files, folders and actions.
 - Batch rename: name and number, find and replace, or change case, with a live preview.
