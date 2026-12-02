@@ -201,9 +201,18 @@ mod imp {
             (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
         }) {
             if let Ok(size) = w.outer_size() {
-                let x = (l + r) / 2 - size.width as i64 / 2;
-                let y = (t + b) / 2 - size.height as i64 / 2;
-                let _ = w.set_position(PhysicalPosition::new(x as i32, y.max(0) as i32));
+                let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+                let mut x = cx - size.width as i64 / 2;
+                let mut y = cy - size.height as i64 / 2;
+                // keep it fully on the screen the app is on (or the main one)
+                let mon = app.monitor_from_point(cx as f64, cy as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten());
+                if let Some(m) = mon {
+                    let (mp, ms) = (m.position(), m.size());
+                    let (mx, my, mw, mh) = (mp.x as i64, mp.y as i64, ms.width as i64, ms.height as i64);
+                    x = x.clamp(mx, (mx + mw - size.width as i64).max(mx));
+                    y = y.clamp(my, (my + mh - size.height as i64).max(my));
+                }
+                let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32));
             }
         } else {
             let _ = w.center();

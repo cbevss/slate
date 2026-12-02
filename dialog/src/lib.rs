@@ -70,6 +70,22 @@ fn path_of(i: &IShellItem) -> Option<String> {
     }
 }
 
+/// A short diary of what this component decided, so a dialog that falls back
+/// to Windows' own can be explained: %LOCALAPPDATA%\SlateDialog\dialog.log
+fn log(msg: &str) {
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("SlateDialog")) else { return };
+    let path = dir.join("dialog.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("dialog.old.log"));
+    }
+    let exe = host_exe();
+    let app = std::path::Path::new(&exe).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{t} {app}[{}] {msg}", std::process::id());
+    }
+}
+
 fn item(path: &str) -> Result<IShellItem> {
     let w = HSTRING::from(path);
     unsafe {
@@ -270,9 +286,11 @@ impl Core {
     /// Ask Slate to pick. None means "use the real dialog instead".
     fn try_slate(&self, owner: HWND, me: &IFileDialog) -> Option<Result<()>> {
         if self.st.borrow().custom {
+            log("fallback: the app adds its own controls to the dialog");
             return None;
         }
         if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 {
+            log("fallback: Shift held");
             return None;
         }
         let exe = host_exe();
@@ -354,12 +372,17 @@ impl Core {
         let resp = loop {
             match rx.try_recv() {
                 Ok(r) => break r,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    log("fallback: lost the connection to Slate");
+                    break None;
+                }
                 Err(_) => {
                     if !shown.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() > std::time::Duration::from_secs(8) {
+                        log("fallback: Slate didn't show its picker within 8 s");
                         break None;
                     }
                     if !pump(50) {
+                        log("fallback: the app is closing (WM_QUIT)");
                         break None;
                     }
                 }
@@ -372,7 +395,11 @@ impl Core {
             }
         }
 
-        let resp = resp?; // Slate went away mid-pick: show the real dialog
+        let Some(resp) = resp else {
+            // Slate went away mid-pick, or its answer couldn't be read: show the real dialog
+            log("fallback: no usable answer from Slate");
+            return None;
+        };
         if !resp.ok || resp.paths.is_empty() {
             return Some(Err(HRESULT::from_win32(ERROR_CANCELLED.0).into()));
         }
@@ -388,10 +415,12 @@ impl Core {
         for ev in events {
             let hr = unsafe { (Interface::vtable(&ev).OnFileOk)(Interface::as_raw(&ev), Interface::as_raw(me)) };
             if hr != S_OK {
+                log(&format!("fallback: the app rejected the choice in OnFileOk ({:#x})", hr.0));
                 self.st.borrow_mut().result = None;
                 return None;
             }
         }
+        log(&format!("ok: {} chose {:?}", if self.save { "save" } else { "open" }, self.st.borrow().result));
         Some(Ok(()))
     }
 }
@@ -415,7 +444,11 @@ macro_rules! common {
                 let me: IFileDialog = self.to_interface::<IFileDialog2>().cast()?;
                 match catch_unwind(AssertUnwindSafe(|| self.core.try_slate(owner, &me))) {
                     Ok(Some(r)) => r,
-                    _ => unsafe { self.core.inner.Show(Some(owner)) },
+                    Ok(None) => unsafe { self.core.inner.Show(Some(owner)) },
+                    Err(_) => {
+                        log("fallback: internal error");
+                        unsafe { self.core.inner.Show(Some(owner)) }
+                    }
                 }
             }
         }

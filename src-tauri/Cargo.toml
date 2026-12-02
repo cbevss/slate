@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "0.2.1"
+version = "0.2.2"
 description = "Slate: a fast, clean file explorer for Windows and Linux"
 authors = ["Slate contributors"]
 license = "MIT"
