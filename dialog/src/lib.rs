@@ -317,19 +317,34 @@ impl Core {
             let _ = unsafe { AllowSetForegroundWindow(pid) };
         }
         let file = unsafe { std::fs::File::from_raw_handle(h.0) };
+        // Slate says "shown" once its picker is on screen, then sends the
+        // answer. No "shown" within a few seconds (Slate busy, updating or
+        // stuck) means the real dialog, so the app never hangs.
         let (tx, rx) = std::sync::mpsc::channel::<Option<Response>>();
+        let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = shown.clone();
         std::thread::spawn(move || {
             let mut f = file;
             let r = (|| {
                 f.write_all(line.as_bytes()).ok()?;
                 f.write_all(b"\n").ok()?;
                 f.flush().ok()?;
-                let mut s = String::new();
-                BufReader::new(&f).read_line(&mut s).ok()?;
-                serde_json::from_str::<Response>(s.trim()).ok()
+                let mut rd = BufReader::new(&f);
+                loop {
+                    let mut s = String::new();
+                    if rd.read_line(&mut s).ok()? == 0 {
+                        return None;
+                    }
+                    if s.trim() == "shown" {
+                        seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    return serde_json::from_str::<Response>(s.trim()).ok();
+                }
             })();
             let _ = tx.send(r);
         });
+        let started = std::time::Instant::now();
 
         // behave like a modal dialog: the app stays painted but can't be used
         let had_owner = !owner.is_invalid();
@@ -341,6 +356,9 @@ impl Core {
                 Ok(r) => break r,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
                 Err(_) => {
+                    if !shown.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() > std::time::Duration::from_secs(8) {
+                        break None;
+                    }
                     if !pump(50) {
                         break None;
                     }

@@ -15,6 +15,7 @@ use std::sync::Mutex;
 struct Pending {
     request: Value,
     reply: Sender<String>,
+    shown: bool,
 }
 
 static PENDING: Mutex<Option<HashMap<u64, Pending>>> = Mutex::new(None);
@@ -31,8 +32,18 @@ pub fn active() -> usize {
     with(|m| m.len())
 }
 
+/// The picker window asks for its request once it has loaded: that's the
+/// moment to tell the waiting app "it's on screen" (see `handle`).
 pub fn request(id: u64) -> Option<Value> {
-    with(|m| m.get(&id).map(|p| p.request.clone()))
+    with(|m| {
+        m.get_mut(&id).map(|p| {
+            if !p.shown {
+                p.shown = true;
+                let _ = p.reply.send("shown".into());
+            }
+            p.request.clone()
+        })
+    })
 }
 
 /// Send the answer back to the waiting app. Empty `paths` means cancelled.
@@ -90,11 +101,16 @@ mod imp {
     pub fn serve(app: AppHandle) {
         std::thread::spawn(move || {
             let name = HSTRING::from(pipe_name());
+            // Only one Slate may answer. If another copy already owns the
+            // pipe (say, mid-update), wait until it's gone instead of
+            // competing for requests it might leave hanging.
+            let mut owned = false;
             loop {
+                let first = if owned { FILE_FLAGS_AND_ATTRIBUTES(0) } else { FILE_FLAG_FIRST_PIPE_INSTANCE };
                 let h = unsafe {
                     CreateNamedPipeW(
                         &name,
-                        PIPE_ACCESS_DUPLEX,
+                        PIPE_ACCESS_DUPLEX | first,
                         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                         PIPE_UNLIMITED_INSTANCES,
                         64 * 1024,
@@ -104,9 +120,11 @@ mod imp {
                     )
                 };
                 if h.is_invalid() {
+                    owned = false;
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
+                owned = true;
                 let connected = unsafe { ConnectNamedPipe(h, None) }.is_ok() || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
                 if !connected {
                     let _ = unsafe { CloseHandle(h) };
@@ -134,16 +152,29 @@ mod imp {
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = std::sync::mpsc::channel();
-        with(|m| m.insert(id, Pending { request: request.clone(), reply: tx }));
+        with(|m| m.insert(id, Pending { request: request.clone(), reply: tx, shown: false }));
         if open_window(&app, id, &request).is_err() {
             with(|m| m.remove(&id));
             let _ = out.write_all(b"fallback\n");
             return;
         }
-        let reply = rx.recv().unwrap_or_else(|_| r#"{"ok":false}"#.into());
-        let _ = out.write_all(reply.as_bytes());
-        let _ = out.write_all(b"\n");
-        let _ = out.flush();
+        // "shown" first (the app gives up and uses Windows' dialog if it
+        // doesn't hear it soon), then the answer
+        loop {
+            let msg = rx.recv().unwrap_or_else(|_| r#"{"ok":false}"#.into());
+            let sent = out.write_all(msg.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush());
+            if sent.is_err() {
+                // the app stopped waiting: close the picker it never saw
+                with(|m| m.remove(&id));
+                if let Some(w) = app.get_webview_window(&format!("picker-{id}")) {
+                    let _ = w.destroy();
+                }
+                return;
+            }
+            if msg != "shown" {
+                return;
+            }
+        }
     }
 
     fn open_window(app: &AppHandle, id: u64, req: &Value) -> tauri::Result<()> {
