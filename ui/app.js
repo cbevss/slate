@@ -148,7 +148,8 @@
     ents.forEach((en) => {
       if (!en.isIntersecting) return;
       thumbObserver.unobserve(en.target);
-      const k = thumbSize(pref("view")) + "|" + en.target.dataset.path;
+      const lv = (en.target.closest(".list").className.match(/v-(\w+)/) || [])[1] || "large";
+      const k = thumbSize(lv) + "|" + en.target.dataset.path;
       if (!thumbCache.has(k)) thumbWant.add(k);
     });
     if (thumbWant.size && !thumbTimer) thumbTimer = setTimeout(flushThumbs, 30);
@@ -169,23 +170,34 @@
     thumbBusy = false;
     if (thumbWant.size) thumbTimer = setTimeout(flushThumbs, 0);
   }
-  function setView(v) {
-    if (!VIEWS.some((x) => x[0] === v) || v === pref("view")) return;
-    store.set("pref.view", v);
+  // each folder keeps the view you last chose for it; others use the default
+  function viewOf(path) { const m = store.get("views", {}); return m[path] || (path === GALLERY ? "large" : pref("view")); }
+  const curView = () => viewOf(pane().path);
+  function setView(v, all = false) {
+    if (!VIEWS.some((x) => x[0] === v)) return;
+    const m = store.get("views", {});
+    if (all) { store.set("pref.view", v); store.set("views", {}); }
+    else {
+      if (v === curView()) return;
+      if (v === pref("view")) delete m[pane().path]; else m[pane().path] = v;
+      const keys = Object.keys(m); if (keys.length > 400) delete m[keys[0]];
+      store.set("views", m);
+    }
     syncViewButton();
     visiblePanes().forEach((i) => renderPane(i, true));
     renderChrome();
   }
   function syncViewButton() {
-    const v = VIEWS.find((x) => x[0] === pref("view")) || VIEWS[0];
+    const v = VIEWS.find((x) => x[0] === curView()) || VIEWS[0];
     $("#viewicon").innerHTML = `<use href="#i-${v[2]}"/>`;
     $("#viewlbl").textContent = v[1];
   }
   function showViewMenu() {
-    const r = $("#viewbtn").getBoundingClientRect(), cur = pref("view");
+    const r = $("#viewbtn").getBoundingClientRect(), cur = curView();
     const m = $("#menu");
     m.innerHTML = VIEWS.map(([v, l, ic], n) => `<button role="menuitemradio" aria-checked="${v === cur}" data-v="${v}">${icon(ic)}${l}<kbd>Ctrl+Shift+${n + 1}</kbd></button>`).join("")
       + `<hr><div class="mlabel">Group by</div>` + GROUPS.map(([g, l]) => `<button role="menuitemradio" aria-checked="${pref("group") === g}" data-g="${g}">${pref("group") === g ? icon("check") : icon("blank")}${l}<kbd></kbd></button>`).join("")
+      + `<button role="menuitem" data-all="1">${icon("blank")}Use ${(VIEWS.find((x) => x[0] === cur) || VIEWS[0])[1].toLowerCase()} for all folders<kbd></kbd></button>`
       + `<hr><button role="menuitemcheckbox" aria-checked="${!!pref("created")}" data-c="created">${pref("created") ? icon("check") : icon("blank")}Date created column<kbd></kbd></button>`
       + `<button role="menuitemcheckbox" aria-checked="${!!pref("checkboxes")}" data-c="checkboxes">${pref("checkboxes") ? icon("check") : icon("blank")}Item check boxes<kbd></kbd></button>`;
     m.hidden = false;
@@ -193,6 +205,7 @@
     m.style.top = r.bottom + 6 + "px";
     m.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { m.hidden = true; setView(b.dataset.v); }));
     const redraw = () => { visiblePanes().forEach((i) => renderPane(i)); renderChrome(); };
+    m.querySelectorAll("[data-all]").forEach((b) => (b.onclick = () => { m.hidden = true; setView(cur, true); toast("Every folder now opens in this view"); }));
     m.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { m.hidden = true; store.set("pref.group", b.dataset.g); redraw(); }));
     m.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { m.hidden = true; store.set("pref." + b.dataset.c, !pref(b.dataset.c)); redraw(); }));
     (m.querySelector("[aria-checked=true]") || m.querySelector("button")).focus();
@@ -209,7 +222,8 @@
   /* ---------- paths (Windows "C:\a\b" or Linux "/a/b"; "" is This PC) ---------- */
   const WIN = FSX.platform === "windows";
   const BIN = "::bin", isBin = (p) => p === BIN;
-  const RECENT = "::recent", isRecent = (p) => p === RECENT, isVirtual = (p) => !!p && p.startsWith("::");
+  const NET = "::network", GALLERY = "::gallery";
+  const RECENT = "::recent", isRecent = (p) => p === RECENT || p === NET || p === GALLERY, isVirtual = (p) => !!p && p.startsWith("::");
   const BIN_NAME = FSX.platform === "windows" ? "Recycle Bin" : "Trash";
   const ARCH = /[.](zip|7z|rar|tar|tgz|txz|tbz2?|tzst|gz|xz|bz2|zst)$/i;
   const isArchive = (e) => !!e && !e.dir && !e.bin && !e.inside && ARCH.test(e.name);
@@ -243,6 +257,9 @@
     if (p === "") return "This PC";
     if (p === BIN) return BIN_NAME;
     if (p === RECENT) return "Recent";
+    if (p === NET) return "Network";
+    if (p === GALLERY) return "Gallery";
+    if (WIN && p.startsWith("\\\\") && !p.slice(2).includes("\\")) return p.slice(2);
     const d = FSX.drives().find((x) => x.id === p);
     if (d) return d.label;
     return nameOf(p);
@@ -328,7 +345,7 @@
   const baseList = (p) => (cache.get(p.path) || []).filter((e) => (showHidden || !e.hidden) && pickVisible(e));
 
   // grouping uses the same buckets as the column filters
-  const groupOf = (p) => { const g = pref("group"); return g !== "none" && FCOLS.includes(g) && !isVirtual(p.path) || (g === "mtime" && isVirtual(p.path)) ? g : null; };
+  const groupOf = (p) => { if (p.path === GALLERY && pref("group") === "none") return "mtime"; const g = pref("group"); return g !== "none" && FCOLS.includes(g) && !isVirtual(p.path) || (g === "mtime" && isVirtual(p.path)) ? g : null; };
   const GROUPS = [["none", "None"], ["type", "Type"], ["mtime", "Date modified"], ["size", "Size"], ["name", "Name"]];
   function entries(p) {
     const f = p.filters;
@@ -475,7 +492,7 @@
     const marks = store.get("bookmarks", defaultMarks());
     const nav = (label, path, ic, extra = "", mark = false) =>
       `<button class="nav" data-path="${esc(path)}"${mark ? " data-mark" : ""}${cur === path ? ' aria-current="true"' : ""} title="${esc(path || "This PC")}">${icon(ic)}<span>${esc(label)}</span>${extra}</button>`;
-    let h = `<h2>Quick access</h2>` + nav("Recent", RECENT, "clock");
+    let h = `<h2>Quick access</h2>` + nav("Recent", RECENT, "clock") + nav("Gallery", GALLERY, "image");
     FSX.places().forEach((pl) => {
       const n = cur === pl.path ? entries(pane()).length : null;
       h += nav(pl.label, pl.path, pl.icon, n != null ? `<small class="num">${n.toLocaleString()}</small>` : "");
@@ -485,6 +502,7 @@
     marks.forEach(([l, p]) => (h += nav(l, p, "star", "", true)));
     h += `<h2>Drives</h2>`;
     h += nav("This PC", "", "pc");
+    if (WIN && FSX.real) h += nav("Network", NET, "net");
     h += nav(BIN_NAME, BIN, "trash");
     FSX.drives().forEach((d) => {
       const used = d.total ? 1 - d.free / d.total : 0;
@@ -505,6 +523,11 @@
   }
 
   /* ---------- file pane ---------- */
+  const CLOUD = {
+    online: `<i class="cl" title="In the cloud only: downloads when you open it">${icon("cloud")}</i>`,
+    local: `<i class="cl ok" title="On this device">${icon("check")}</i>`,
+    pinned: `<i class="cl pin" title="Always kept on this device">${icon("check")}</i>`,
+  };
   const FILE_COLS = [["name", "Name", ""], ["mtime", "Modified", "c-mod"], ["type", "Type", "c-type"], ["size", "Size", "r"]];
   const RECENT_COLS = [["name", "Name", ""], ["mtime", "Used", "c-mod"], ["type", "Location", "c-type"], ["size", "Size", "r"]];
   const BIN_COLS = [["name", "Name", ""], ["mtime", "Deleted", "c-mod"], ["type", "Original location", "c-type"], ["size", "Size", "r"]];
@@ -517,11 +540,11 @@
     const old = box.querySelector(".list");
     const prevScroll = old ? old.scrollTop : 0;
     const bin = isBin(p.path);
-    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : bin ? "trash" : isRecent(p.path) ? "clock" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
+    let h = `<div class="panehead">${icon(p.path === "" ? "pc" : bin ? "trash" : p.path === NET ? "net" : isRecent(p.path) ? "clock" : "folder")}<b>${esc(baseOf(p.path))}</b><span class="num" style="margin-left:auto">${plural(list.length, "item")}</span></div>`;
     const arcHere = arcOf(p.path);
     if (arcHere && !PICK) h += `<div class="binbar">${icon("archive")}<span>Inside <b>${esc(nameOf(arcHere))}</b> · read-only</span><button class="btn sm" data-arcall="here">${icon("extract")}Extract all here</button><button class="btn sm" data-arcall="to">Extract to…</button></div>`;
     if (bin && !PICK) h += `<div class="binbar">${icon("trash")}<span>${list.length ? `${plural(list.length, "item")} you can restore` : `Nothing in the ${BIN_NAME}`}</span><button class="btn sm" data-binall="restore"${list.length ? "" : " disabled"}>${icon("restore")}Restore all</button><button class="btn sm" data-binall="empty"${list.length ? "" : " disabled"}>${icon("trash")}Empty ${BIN_NAME}</button></div>`;
-    const recent = isRecent(p.path);
+    const recent = p.path === RECENT || p.path === GALLERY;
     const created = pref("created") && !bin && !recent && p.path !== "";
     const COLS = bin ? BIN_COLS : recent ? RECENT_COLS : created ? [FILE_COLS[0], FILE_COLS[1], ["ctime", "Created", "c-cre"], ...FILE_COLS.slice(2)] : FILE_COLS;
     box.classList.toggle("withc", created);
@@ -534,11 +557,12 @@
       FCOLS.forEach((c) => { const s = p.filters[c]; if (s && s.size) chips.push([c, `${names[c]}: ${[...s].map(esc).join(", ")}`]); });
       h += `<div class="fstrip">${icon("filter")}${chips.map(([c, t]) => `<button class="chip" data-unfilter="${c}" title="Remove this filter"><span>${t}</span>${icon("x")}</button>`).join("")}<span class="num fcount">${list.length.toLocaleString()} of ${baseList(p).length.toLocaleString()}</span><button class="link" data-unfilter="all">Clear filters</button></div>`;
     }
-    const view = pref("view"), grid = view !== "details";
+    const view = viewOf(p.path), grid = view !== "details";
     h += `<div class="list${grid ? " grid v-" + view : ""}" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="${esc(baseOf(p.path))}">`;
     if (!list.length) h += filterOn(p)
       ? `<div class="empty"><div><b>Nothing matches these filters</b>${plural(baseList(p).length, "item")} here are hidden by the filters above.</div></div>`
       : bin ? `<div class="empty"><div><b>The ${BIN_NAME} is empty</b>Things you delete wait here until you empty it.</div></div>`
+      : p.path === NET ? `<div class="empty"><div><b>No computers found</b>Type a share in the address bar, like \\\\nas\\photos, or map a network drive from This PC.</div></div>`
       : recent ? `<div class="empty"><div><b>No recent files</b>Files you open or change will show up here.</div></div>`
       : `<div class="empty"><div><b>This folder is empty</b>${PICK ? "Choose another folder." : "Drop files here, or press Ctrl+Shift+N to make a new folder."}</div></div>`;
     // render in one string; rows beyond the first screen skip the entrance animation
@@ -567,7 +591,7 @@
         rows.push(`<div class="${cls}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}" title="${esc(e.name)}"${anim ? ` style="animation-delay:${n * 10}ms"` : ""}>${ck}<div class="nm"><div class="th">${tileArt(e, view)}</div><span>${esc(shownName(e))}</span></div>${meta}</div>`);
         continue;
       }
-      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${ck}${fileIcon(e)}<span>${esc(shownName(e))}</span></div><span class="sub c-mod num">${fmtDate(e.mtime)}</span>${created ? `<span class="sub c-cre num">${fmtDate(e.created)}</span>` : ""}<span class="sub c-type" title="${typeText}">${typeText}</span><span class="sub r num">${sz}</span></div>`);
+      rows.push(`<div class="row${anim ? " enter" : ""}${p.cursor === e.path ? " cursor" : ""}${cut ? " cut" : ""}${e.hidden ? " hid" : ""}" role="option" aria-selected="${sel}" draggable="${drag}" data-path="${esc(e.path)}"${anim ? ` style="animation-delay:${n * 12}ms"` : ""}${sysIcons() ? ` data-ik="${esc(iconKey(e))}"` : ""}><div class="nm">${ck}${fileIcon(e)}<span>${esc(shownName(e))}</span>${e.cloud ? CLOUD[e.cloud] : ""}</div><span class="sub c-mod num">${fmtDate(e.mtime)}</span>${created ? `<span class="sub c-cre num">${fmtDate(e.created)}</span>` : ""}<span class="sub c-type" title="${typeText}">${typeText}</span><span class="sub r num">${sz}</span></div>`);
     }
     h += rows.join("") + `</div>`;
     box.innerHTML = h;
@@ -594,7 +618,7 @@
       if (!ev.ctrlKey) return;
       ev.preventDefault();
       const now = Date.now(); if (now - (lst._wheelAt || 0) < 180) return; lst._wheelAt = now;
-      const at = VIEWS.findIndex((x) => x[0] === pref("view"));
+      const at = VIEWS.findIndex((x) => x[0] === viewOf(p.path));
       const to = Math.max(0, Math.min(VIEWS.length - 1, at + (ev.deltaY < 0 ? 1 : -1)));
       setView(VIEWS[to][0]);
     }, { passive: false });
@@ -981,7 +1005,7 @@
     $("#st-drv").textContent = pane().path && d ? `${d.label} · ${fmtSize(d.free)} free of ${fmtSize(d.total)}` : plural(FSX.drives().length, "drive");
   }
 
-  function renderChrome() { renderTabs(); renderPath(); renderSide(); renderPreview(); renderStatus(); syncWatch(); }
+  function renderChrome() { renderTabs(); renderPath(); renderSide(); renderPreview(); renderStatus(); syncWatch(); syncViewButton(); }
   // keep the folders on screen live: changes made by any app show up by themselves
   let watched = "";
   function syncWatch() {
@@ -1044,6 +1068,11 @@
       case "format": { const d = sel[0] && sel[0].drive; if (d) FSX.formatDrive(d.id).then(() => FSX.refreshDrives()).catch((x) => toast(err(x))); break; }
       case "cleanup": { const d = sel[0] && sel[0].drive; if (d) FSX.cleanDrive(d.id).catch((x) => toast(err(x))); break; }
       case "mapdrive": networkDrive(true); break;
+      case "cloudkeep": case "cloudfree": {
+        const keep = name === "cloudkeep";
+        FSX.cloudSet(sel.map((e) => e.path), keep).then(() => { toast(keep ? "Downloading, and keeping on this device" : "Freeing up space. Files stay in the cloud."); [800, 3000].forEach((ms) => setTimeout(() => refresh([pane(i).path]), ms)); }, (x) => toast(err(x)));
+        break;
+      }
       case "unmapdrive": networkDrive(false); break;
       case "terminal": FSX.terminal(sel.length === 1 && sel[0].dir ? sel[0].path : pane(i).path).catch((x) => toast(err(x))); break;
       case "shortcut": if (sel.length) makeShortcuts(i, sel); break;
@@ -1627,6 +1656,7 @@
         ...(arch ? [["extracthere", "Extract here", "extract", ""], ["extractfolder", `Extract to “${esc(stem)}”`, "extract", ""], ["extractto", "Extract to…", "extract", ""], "-"] : []),
         ["cut", "Cut", "cut", "Ctrl+X"], ["copy", "Copy", "copy", "Ctrl+C"], ["copyto", "Copy to…", "copy", ""], ["moveto", "Move to…", "move", ""], ["copypath", one ? "Copy path" : "Copy paths", "doc", ""], "-",
         ...(sel[0].drive ? [["eject", "Eject", "eject", "", !FSX.real || sel[0].drive.icon !== "usb"]] : [["compress", "Compress to ZIP", "archive", ""], ["shortcut", "Create shortcut", "link", ""], ["rename", one ? "Rename" : "Rename all…", "rename", "F2"]]), ...(dir ? [["terminal", "Open in Terminal", "terminal", ""], ["dupes", "Find duplicates inside", "copy", ""]] : []), "-",
+        ...(sel.some((e) => e.cloud) ? [["cloudkeep", "Always keep on this device", "download", "", sel.every((e) => e.cloud === "pinned")], ["cloudfree", "Free up space", "cloud", "", sel.every((e) => e.cloud === "online")], "-"] : []),
         ["delete", "Delete", "trash", "Del"], ["delete-permanent", "Delete permanently…", "trash", "Shift+Del"], ...more]
       : [["new", "New", "plus", "›", !p.path], ["paste", "Paste", "paste", "Ctrl+V", !p.path || (!FSX.real && !S.clip)], "-",
         ["terminal", "Open in Terminal", "terminal", "", !p.path || isVirtual(p.path)], "-",
@@ -1995,9 +2025,38 @@
     while ($("#toasts").children.length > 3) $("#toasts").firstChild.remove();
   }
 
+  /* ---------- Quick Look ---------- */
+  let qlOpen = false, qlToken = 0;
+  function quickLook() {
+    const e = selected()[0];
+    if (!e) return;
+    const box = $("#ql"), tok = ++qlToken;
+    qlOpen = true; box.hidden = false;
+    const x = ext(e.name).toLowerCase();
+    const url = !e.dir && !e.inside && FSX.assetUrl ? FSX.assetUrl(e.path) : null;
+    const head = `<header><b>${esc(e.name)}</b><span class="num">${e.dir ? "Folder" : fmtSize(e.size)} · ${fmtDate(e.mtime)}</span><button class="ib" id="ql-x" aria-label="Close">${icon("x")}</button></header>`;
+    let body = `<div class="qbig">${fileIcon(e, true)}</div>`;
+    if (url && PV_IMG.has(x)) body = `<img src="${url}" alt="">`;
+    else if (url && PV_VID.has(x)) body = `<video src="${url}" controls autoplay></video>`;
+    else if (url && PV_AUD.has(x)) body = `<div class="qbig">${fileIcon(e, true)}</div><audio src="${url}" controls autoplay></audio>`;
+    else if (url && x === "pdf") body = `<iframe src="${url}" title="${esc(e.name)}"></iframe>`;
+    box.innerHTML = `<div class="qlbox">${head}<div class="qbody">${body}</div></div>`;
+    $("#ql-x").onclick = closeQuickLook;
+    box.onclick = (ev) => { if (ev.target === box) closeQuickLook(); };
+    if (!url) return;
+    if (PV_TXT.has(x)) FSX.readText(e.path, 131072).then((t) => { if (tok === qlToken && !t.binary) $("#ql .qbody").innerHTML = `<pre>${esc(t.text)}${t.truncated ? "\n…" : ""}</pre>`; }).catch(() => {});
+    else if (!PV_IMG.has(x) && !PV_VID.has(x) && !PV_AUD.has(x) && x !== "pdf" && FSX.real && WIN) FSX.thumbs([e.path], 1024).then((m) => { if (tok === qlToken && m[e.path]) $("#ql .qbody").innerHTML = `<img src="${m[e.path]}" alt="">`; }).catch(() => {});
+  }
+  function closeQuickLook() { qlOpen = false; qlToken++; const b = $("#ql"); b.hidden = true; b.innerHTML = ""; focusList(S.pane); }
+
   /* ---------- keyboard ---------- */
   document.addEventListener("keydown", (e) => {
     const ctrl = e.ctrlKey || e.metaKey, k = e.key;
+    if (qlOpen) {
+      if (k === "Escape" || k === " ") { e.preventDefault(); closeQuickLook(); return; }
+      if (!k.startsWith("Arrow")) return;
+      setTimeout(quickLook, 0);
+    }
     const overlay = ["#dlg-scrim", "#pal-scrim", "#set-scrim"].find((s) => !$(s).hidden);
     if (overlay) {
       if (k === "Escape") { e.preventDefault(); closeScrim(overlay); }
@@ -2051,7 +2110,7 @@
       const r = rowEl(S.pane, path); if (r) r.scrollIntoView({ block: "nearest" });
     };
     const ci = p.cursor ? list.indexOf(p.cursor) : -1;
-    const cols = pref("view") === "details" ? 1 : gridCols(S.pane);
+    const cols = curView() === "details" ? 1 : gridCols(S.pane);
     switch (true) {
       case k === "ArrowDown": e.preventDefault(); move(ci < 0 ? 0 : ci + cols); break;
       case k === "ArrowUp": e.preventDefault(); move(ci < 0 ? 0 : ci - cols); break;
@@ -2061,6 +2120,7 @@
       case k === "End": e.preventDefault(); move(list.length - 1); break;
       case k === "PageDown": e.preventDefault(); move(ci + 12); break;
       case k === "PageUp": e.preventDefault(); move(ci - 12); break;
+      case k === " " && !ctrl && Date.now() - (p._typedAt || 0) > 700 && !PICK: e.preventDefault(); if (p.cursor && !p.sel.size) { p.sel.add(p.cursor); refreshSelection(S.pane); } quickLook(); break;
       case k === " " && ctrl && !!p.cursor: e.preventDefault(); p.sel.has(p.cursor) ? p.sel.delete(p.cursor) : p.sel.add(p.cursor); refreshSelection(S.pane); break;
       case k === "Enter" && !e.altKey: e.preventDefault(); if (p.cursor) open(S.pane, p.cursor); break;
       case k === "Backspace": e.preventDefault(); up(); break;

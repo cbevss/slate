@@ -27,8 +27,12 @@ use tauri::{Emitter, Manager, State};
 fn path_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     let arg = args.into_iter().skip(1).find(|a| !a.starts_with('-') && !a.is_empty())?;
     let p = PathBuf::from(arg.trim_matches('"'));
-    let p = if p.is_file() { p.parent()?.to_path_buf() } else { p };
-    if !p.is_dir() {
+    // a path inside an archive opens there (it isn't a real file or folder)
+    if !p.exists() && archive::locate(&p).is_some() {
+        return Some(fsops::ui_path(&p));
+    }
+    let p = if p.is_file() && archive::kind(&p).is_none() { p.parent()?.to_path_buf() } else { p };
+    if !p.is_dir() && !p.is_file() {
         return None;
     }
     let s = p.to_string_lossy().to_string();
@@ -64,6 +68,13 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 #[tauri::command]
 async fn list_dir(path: String, password: Option<String>) -> Result<Vec<fsops::Entry>, String> {
     blocking(move || {
+        if path == "::network" {
+            return more::network("");
+        }
+        // \\server alone: its shares
+        if path.starts_with("\\\\") && !path[2..].contains('\\') {
+            return more::network(&path);
+        }
         let os = fsops::os_path(&path);
         if !os.is_dir() {
             // a folder inside an archive, like Explorer's compressed folders
@@ -182,6 +193,11 @@ async fn clashes(sources: Vec<String>, dest: String) -> Result<Vec<transfer::Cla
 }
 
 #[tauri::command]
+async fn cloud_set(paths: Vec<String>, keep: bool) -> Result<(), String> {
+    blocking(move || more::cloud_set(&paths, keep)).await?
+}
+
+#[tauri::command]
 fn watch(paths: Vec<String>) {
     more::watch(&paths)
 }
@@ -189,6 +205,11 @@ fn watch(paths: Vec<String>) {
 #[tauri::command]
 async fn recent_files() -> Result<Vec<more::Recent>, String> {
     blocking(|| more::recent(120)).await
+}
+
+#[tauri::command]
+async fn gallery() -> Result<Vec<more::Recent>, String> {
+    blocking(|| more::gallery(5000)).await
 }
 
 #[tauri::command]
@@ -533,7 +554,7 @@ pub fn run() {
             clip_set, clip_get, clip_save, key_state, drag_out, shell_menu, properties, open_with,
             archive_list, extract, compress, cancel_job, bin_list, bin_restore, bin_purge, new_types, new_file,
             clashes, watch, recent_files, eject, open_terminal, create_shortcut, read_text, extract_temp,
-            file_props, network_drive, format_drive, rename_drive, clean_drive
+            file_props, network_drive, format_drive, rename_drive, clean_drive, cloud_set, gallery
         ])
         .run(tauri::generate_context!())
         .expect("error while running Slate");

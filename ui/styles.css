@@ -576,3 +576,25 @@ kbd { font: 11px/1 inherit; font-family: inherit; border: 1px solid var(--border
 .list.grid .row { position: relative; }
 .list.grid .ck { position: absolute; left: 8px; top: 8px; z-index: 1; background: var(--ground); }
 .binbar b { color: var(--text); font-weight: 500; }
+
+/* cloud status */
+.nm .cl { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; flex: none; color: var(--text-3); }
+.nm .cl svg { width: 14px; height: 14px; }
+.nm .cl.ok { color: var(--text-2); }
+.nm .cl.pin { color: #000; background: var(--text-2); border-radius: 50%; }
+.nm .cl.pin svg { width: 10px; height: 10px; }
+
+/* Quick Look */
+.ql { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(0, 0, 0, .6); animation: fade 140ms var(--ease); }
+.ql[hidden] { display: none; }
+.qlbox { width: min(92vw, 1100px); height: min(86vh, 760px); display: grid; grid-template-rows: auto 1fr; background: #0d0d0d; border: 1px solid var(--ring); border-radius: 14px; overflow: hidden; box-shadow: 0 24px 80px rgba(0, 0, 0, .8); }
+.qlbox header { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--border); }
+.qlbox header b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qlbox header span { color: var(--text-3); margin-left: auto; white-space: nowrap; }
+.qbody { min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.qbody img, .qbody video { max-width: 100%; max-height: 100%; object-fit: contain; }
+.qbody iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.qbody pre { align-self: stretch; justify-self: stretch; margin: 0; padding: 16px 20px; overflow: auto; color: var(--text-2); font: 12.5px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.qbody audio { margin-top: 16px; width: min(480px, 80%); }
+.qbig svg { width: 120px; height: 120px; color: var(--text-2); }
+@keyframes fade { from { opacity: 0; } }

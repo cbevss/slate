@@ -769,6 +769,7 @@ pub fn browse(arc: &Path, inner: &str, ui_base: &str, sep: char, password: Optio
             created: None,
             hidden: false,
             inside: true,
+            cloud: None,
         });
         if !deeper {
             e.dir = t.dir;

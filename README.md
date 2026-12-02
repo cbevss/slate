@@ -23,6 +23,11 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - Tabs, back/forward/up, a clickable breadcrumb (Ctrl+L to type a path) and a sidebar with Quick access, bookmarks and drives.
 - Folders update by themselves when files change, whichever app changed them.
 - **Recent**: the files you opened or changed lately, wherever they are.
+- **Gallery**: every photo and video in your Pictures, Videos and OneDrive Pictures folders, newest first, grouped by date.
+- **Quick Look**: press Space to see a file full size (photos, video, PDFs, text); the arrow keys move to the next one, Space or Esc closes it.
+- Each folder remembers its own view (say, Large icons for Pictures and Details for Downloads). The View menu can apply one view to every folder.
+- OneDrive status on each file (in the cloud, on this device, always kept here) with **Always keep on this device** and **Free up space** in the right-click menu.
+- **Network** in the sidebar lists the computers and shares Windows can see.
 - **Group by** type, date, size or name, an optional **Date created** column and **item check boxes** (all in the View menu).
 - File details in the preview panel: dimensions, length, date taken, camera, authors, pages and more (Windows).
 - Network shares (`\\server\share`), mapped network drives in the drive list, and **Map / Disconnect network drive** (right-click This PC). Right-click a drive to rename, clean up or format it.

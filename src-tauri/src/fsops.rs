@@ -21,6 +21,35 @@ pub struct Entry {
     /// lives inside an archive (read-only)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inside: bool,
+    /// OneDrive and other cloud files: "online" (in the cloud only),
+    /// "pinned" (always kept here) or "local" (downloaded)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<&'static str>,
+}
+
+#[cfg(windows)]
+fn cloud_state(md: &fs::Metadata, in_cloud: bool) -> Option<&'static str> {
+    use std::os::windows::fs::MetadataExt;
+    let a = md.file_attributes();
+    const OFFLINE: u32 = 0x1000;
+    const PINNED: u32 = 0x0008_0000;
+    const RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    if a & PINNED != 0 {
+        Some("pinned")
+    } else if a & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE) != 0 {
+        Some("online")
+    } else if in_cloud {
+        Some("local")
+    } else {
+        None
+    }
+}
+
+/// Is this folder inside a OneDrive (or other synced) root?
+#[cfg(windows)]
+fn cloud_root(dir: &Path) -> bool {
+    ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|k| std::env::var_os(k)).any(|r| dir.starts_with(r))
 }
 
 #[derive(Serialize)]
@@ -83,6 +112,8 @@ pub fn list_dir(path: &str) -> Result<Vec<Entry>, String> {
     let dir = os_path(path);
     let rd = fs::read_dir(&dir).map_err(|e| friendly(&e, path))?;
     let items: Vec<fs::DirEntry> = rd.filter_map(Result::ok).collect();
+    #[cfg(windows)]
+    let in_cloud = cloud_root(&dir);
     Ok(items
         .par_iter()
         .filter_map(|e| {
@@ -101,6 +132,10 @@ pub fn list_dir(path: &str) -> Result<Vec<Entry>, String> {
                 created: md.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64),
                 hidden: is_hidden(&name, &md),
                 inside: false,
+                #[cfg(windows)]
+                cloud: cloud_state(&md, in_cloud),
+                #[cfg(not(windows))]
+                cloud: None,
                 name,
             })
         })

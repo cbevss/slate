@@ -40,6 +40,7 @@
       home: () => (places.find((p) => p.label === "Home") || {}).path || (drives[0] || {}).id || "",
       async list(path) {
         if (path === "") return drives.map((d) => ({ name: d.label, dir: true, drive: d, path: d.id, size: 0, mtime: null }));
+        if (path === "::gallery") return (await invoke("gallery")).map((r) => ({ name: r.name, dir: false, path: r.path, size: r.size, mtime: r.used, from: r.from, recent: true, hidden: false }));
         if (path === "::recent") return (await invoke("recent_files")).map((r) => ({ name: r.name, dir: false, path: r.path, size: r.size, mtime: r.used, from: r.from, recent: true, hidden: false }));
         if (path === BIN) return (await invoke("bin_list")).map((b) => ({ name: b.name, dir: b.dir, path: b.key, size: b.size, mtime: b.deleted, from: b.from, bin: true, hidden: false }));
         return invoke("list_dir", { path });
@@ -89,6 +90,7 @@
       extract: (path, dest, smart, password, onProgress, items) => job(invoke("extract", { path, dest, smart, password: password || null, items: items || null }), onProgress),
       extractTemp: (paths, password) => invoke("extract_temp", { paths, password: password || null }),
       props: (path) => invoke("file_props", { path }),
+      cloudSet: (paths, keep) => invoke("cloud_set", { paths, keep }),
       networkDrive: (connect) => invoke("network_drive", { connect }),
       formatDrive: (drive) => invoke("format_drive", { drive }),
       renameDrive: (drive, label) => invoke("rename_drive", { drive, label }),
@@ -136,6 +138,7 @@
     places: () => [["Home", F.home, "home"], ["Desktop", F.home + "\\Desktop", "desktop"], ["Documents", F.home + "\\Documents", "doc"], ["Downloads", F.home + "\\Downloads", "download"], ["Pictures", F.home + "\\Pictures", "image"], ["Music", F.home + "\\Music", "audio"]].map(([label, path, icon]) => ({ label, path, icon })),
     home: () => F.home,
     async list(path) {
+      if (path === "::gallery") { const all = []; F.walk((n, p, parent) => { if (!n.dir && /[.](jpe?g|png|heic|gif|webp|mp4|mov)$/i.test(n.name)) all.push({ name: n.name, dir: false, path: p, size: n.size, mtime: n.mtime, from: parent, recent: true, hidden: false }); }); return all.sort((a, b) => (b.mtime || 0) - (a.mtime || 0)); }
       if (path === "::recent") { const all = []; F.walk((n, p, parent) => { if (!n.dir) all.push({ name: n.name, dir: false, path: p, size: n.size, mtime: n.mtime, from: parent, recent: true, hidden: false }); }); return all.sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).slice(0, 40); }
       if (path === "::bin") return trashBin.map((t) => ({ name: t.e.name, dir: !!t.e.dir, path: "bin:" + t.p, size: t.e.dir ? 0 : t.e.size, mtime: t.at, from: t.p.slice(0, t.p.lastIndexOf("\\")), bin: true, hidden: false }));
       const l = F.list(path);
@@ -220,6 +223,7 @@
       return wait({ format: "ZIP archive", files: 3, dirs: 1, bytes: 5242880, encrypted: false, top: [n], items: [{ name: n, dir: true, size: 0 }, { name: n + "/readme.txt", dir: false, size: 2048 }, { name: n + "/setup.exe", dir: false, size: 4194304 }, { name: n + "/data.bin", dir: false, size: 1046528 }] }, 80);
     },
     async extractTemp(paths) { return paths; },
+    async cloudSet() { throw new Error("Install the Slate app on Windows to manage OneDrive files."); },
     async props() { return [["Dimensions", "4032 x 3024"], ["Date taken", "12/11/2026 14:02"], ["Camera", "Pixel 9"]]; },
     async networkDrive() { throw new Error("Install the Slate app on Windows to map network drives."); },
     async formatDrive() { throw new Error("Install the Slate app on Windows to format drives."); },

@@ -1,6 +1,6 @@
 [package]
 name = "slate_dialog"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 description = "Experimental: lets Slate stand in for the Windows Open and Save dialogs"
 license = "MIT"

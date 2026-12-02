@@ -352,6 +352,143 @@ pub fn read_text(path: &str, max: usize) -> Result<Text, String> {
     Ok(Text { text: if binary { String::new() } else { String::from_utf8_lossy(bytes).into_owned() }, truncated, binary })
 }
 
+// ---------- gallery ----------
+
+const MEDIA: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "dng", "cr2", "nef", "arw", "mp4", "mov", "m4v", "mkv", "webm", "avi"];
+
+/// Every photo and video in your picture folders (and OneDrive's), newest first.
+pub fn gallery(limit: usize) -> Vec<Recent> {
+    let mut roots: Vec<PathBuf> = vec![];
+    roots.extend(dirs::picture_dir());
+    roots.extend(dirs::video_dir());
+    for k in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Some(r) = std::env::var_os(k) {
+            roots.push(PathBuf::from(&r).join("Pictures"));
+        }
+    }
+    roots.sort();
+    roots.dedup();
+    let mut seen = HashSet::new();
+    let mut out: Vec<Recent> = vec![];
+    for root in roots.into_iter().filter(|r| r.is_dir()) {
+        for e in jwalk::WalkDir::new(&root).max_depth(8).skip_hidden(true).into_iter().flatten() {
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let p = e.path();
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !MEDIA.contains(&ext.as_str()) || !seen.insert(p.clone()) {
+                continue;
+            }
+            let Ok(md) = e.metadata() else { continue };
+            out.push(Recent {
+                name: e.file_name().to_string_lossy().into_owned(),
+                path: ui_path(&p),
+                from: p.parent().map(ui_path).unwrap_or_default(),
+                size: md.len(),
+                used: md.modified().map(ms).unwrap_or(0),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.used.cmp(&a.used));
+    out.truncate(limit);
+    out
+}
+
+// ---------- network ----------
+
+/// Computers on the network (path "") or the shares on one (`\\server`),
+/// as folder entries. Windows only; needs network discovery turned on.
+#[cfg(windows)]
+pub fn network(server: &str) -> Result<Vec<crate::fsops::Entry>, String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::NetworkManagement::WNet::*;
+    let mut wide: Vec<u16> = server.encode_utf16().chain([0]).collect();
+    let target = NETRESOURCEW { lpRemoteName: PWSTR(wide.as_mut_ptr()), dwScope: RESOURCE_GLOBALNET, dwType: RESOURCETYPE_DISK, ..Default::default() };
+    let mut h = HANDLE::default();
+    let r = unsafe {
+        if server.is_empty() {
+            WNetOpenEnumW(RESOURCE_CONTEXT, RESOURCETYPE_DISK, WNET_OPEN_ENUM_USAGE(0), None, &mut h)
+        } else {
+            WNetOpenEnumW(RESOURCE_GLOBALNET, RESOURCETYPE_DISK, WNET_OPEN_ENUM_USAGE(0), Some(&target), &mut h)
+        }
+    };
+    if r.0 != 0 {
+        return Err(if server.is_empty() {
+            "Slate can't see other computers. Turn on network discovery in Windows Settings, or type \\\\name in the address bar.".into()
+        } else {
+            format!("Couldn't reach {server}. Check its name and that it's on.")
+        });
+    }
+    let mut out = vec![];
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let mut count = u32::MAX;
+        let mut size = buf.len() as u32;
+        let r = unsafe { WNetEnumResourceW(h, &mut count, buf.as_mut_ptr() as *mut _, &mut size) };
+        if r.0 != 0 {
+            break; // ERROR_NO_MORE_ITEMS or a real error: stop either way
+        }
+        let items = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const NETRESOURCEW, count as usize) };
+        for it in items {
+            let Ok(remote) = (unsafe { it.lpRemoteName.to_string() }) else { continue };
+            if !remote.starts_with("\\\\") {
+                continue;
+            }
+            let name = remote.trim_start_matches('\\').rsplit('\\').next().unwrap_or(&remote).to_string();
+            if name.ends_with('$') {
+                continue; // admin shares
+            }
+            out.push(crate::fsops::Entry { name, path: remote, dir: true, size: 0, mtime: None, created: None, hidden: false, inside: false, cloud: None });
+        }
+    }
+    unsafe {
+        let _ = WNetCloseEnum(h);
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+pub fn network(_server: &str) -> Result<Vec<crate::fsops::Entry>, String> {
+    Err("Browse network shares from your desktop's file sharing settings; Slate can open smb mounts under /run/user.".into())
+}
+
+// ---------- OneDrive and other cloud folders ----------
+
+/// "Always keep on this device" (keep) or "Free up space" (online-only),
+/// the same switches OneDrive's own menu sets.
+pub fn cloud_set(paths: &[String], keep: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        for p in paths {
+            let os = os_path(p);
+            let mut c = std::process::Command::new("attrib.exe");
+            c.args(if keep { ["+P", "-U"] } else { ["-P", "+U"] }).arg(&os).creation_flags(NO_WINDOW);
+            if os.is_dir() {
+                c.args(["/S", "/D"]);
+                // attrib needs a pattern to recurse into a folder
+                let mut inner = std::process::Command::new("attrib.exe");
+                inner.args(if keep { ["+P", "-U"] } else { ["-P", "+U"] }).arg(os.join("*")).args(["/S", "/D"]).creation_flags(NO_WINDOW);
+                let _ = inner.status();
+            }
+            let ok = c.status().map(|s| s.success()).unwrap_or(false);
+            if !ok {
+                return Err(format!("Couldn't change {}. Is it in a OneDrive folder?", os.display()));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (paths, keep);
+        Err("Only available on Windows.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
