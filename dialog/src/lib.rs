@@ -414,8 +414,10 @@ impl Core {
         let events: Vec<IFileDialogEvents> = self.st.borrow().events.iter().map(|(_, e)| e.clone()).collect();
         for ev in events {
             let hr = unsafe { (Interface::vtable(&ev).OnFileOk)(Interface::as_raw(&ev), Interface::as_raw(me)) };
-            if hr != S_OK {
-                log(&format!("fallback: the app rejected the choice in OnFileOk ({:#x})", hr.0));
+            // Only S_FALSE means "no, keep the dialog open", as with Windows' own
+            // dialog. Apps that don't check (E_NOTIMPL, like Chrome and Brave) accept.
+            if hr == S_FALSE {
+                log("the app rejected the choice in OnFileOk; asking again with the Windows dialog");
                 self.st.borrow_mut().result = None;
                 return None;
             }

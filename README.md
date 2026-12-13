@@ -65,6 +65,7 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 - **What's using space?** (right-click a folder or drive): every item as a sized bar, biggest first; click a folder to drill in.
 - **Tidy up this folder** (right-click the background): sorts loose files into Pictures, Videos, Music, Documents, Archives and Installers folders, and can send installers older than a month to the Recycle Bin.
 - **Pinned tabs** (right-click a tab): stay at the left and can't be closed by accident.
+- Slate starts fresh each time. Turn on *Remember open tabs* in Settings to get your last tabs back.
 - **Folder notes**: a short note on any folder, in the preview panel.
 - Copies, moves, extractions and conversions **queue up** instead of waiting for you to retry.
 - **Ctrl+K acts on what you selected**: Convert, Compress, Rename, Copy to and more are at the top.
@@ -87,7 +88,7 @@ On Linux, Slate uses the system WebKitGTK 4.1, which `dnf` pulls in automaticall
 
 Open **Settings** (the gear, or Ctrl+,) and turn on **Default file explorer**. It's also in Ctrl+K.
 
-- **Windows:** double-clicking folders and drives, and pressing **Win+E**, now opens Slate. Folders open as a new tab in the window that's already running. Only per-user registry keys under `HKCU\Software\Classes` change, and Explorer itself is untouched.
+- **Windows:** double-clicking folders and drives, and pressing **Win+E**, now opens Slate. Folders open in the current tab of the window that's already running (or in a new tab, if you turn off *Open folders in the same tab* in Settings). Only per-user registry keys under `HKCU\Software\Classes` change, and Explorer itself is untouched.
 - **Fedora KDE / Linux:** Slate becomes the handler for folders (`inode/directory`), the same setting as KDE's *Default Applications → File Manager*.
 
 To switch back, turn the setting off, or press Ctrl+K and choose **Restore Windows Explorer as default** (on Linux, *Restore the previous file manager as default*).

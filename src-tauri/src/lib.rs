@@ -525,7 +525,7 @@ pub fn run() {
     });
 
     tauri::Builder::default()
-        // A second launch (double-clicking a folder, Win+E) opens a tab in the
+        // A second launch (double-clicking a folder, Win+E) opens in the
         // window that's already running instead of starting another copy.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == "--picker-host") {

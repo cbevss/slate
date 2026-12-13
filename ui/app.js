@@ -14,7 +14,7 @@
   document.documentElement.dataset.platform = FSX.platform;
 
   /* ---------- preferences (UI side; Rust keeps its own for updates, defaults, dialogs) ---------- */
-  const PREFS = { view: "details", startIn: "last", exts: true, foldersFirst: true, singleClick: false, icons: "system", density: "comfortable", confirmTrash: false, motion: "full", dates: "relative", group: "none", created: false, checkboxes: false, openArchives: true };
+  const PREFS = { view: "details", startIn: "downloads", rememberTabs: false, reuseTab: true, exts: true, foldersFirst: true, singleClick: false, icons: "system", density: "comfortable", confirmTrash: false, motion: "full", dates: "relative", group: "none", created: false, checkboxes: false, openArchives: true };
   const pref = (k) => store.get("pref." + k, PREFS[k]);
   function applyPrefs() {
     const d = document.documentElement.dataset;
@@ -288,12 +288,12 @@
   const savedTabs = store.get("tabs", null);
   function startTabs() {
     if (PICK) return [REQ.folder || store.get("pickerLast", null) || firstPlace("Documents") || HOME];
+    if (pref("rememberTabs") && savedTabs && savedTabs.length) return savedTabs;
     const s = pref("startIn");
     if (s === "home") return [HOME];
     if (s === "thispc") return [""];
     if (s === "recent") return [RECENT];
-    if (s === "downloads") return [firstPlace("Downloads") || HOME];
-    return savedTabs && savedTabs.length ? savedTabs : [firstPlace("Downloads") || HOME];
+    return [firstPlace("Downloads") || HOME];
   }
   const LAYOUT_KEY = PICK ? "pickerLayout" : "layout";
   const S = {
@@ -314,7 +314,7 @@
   const tab = () => S.tabs[S.tab];
   const pane = (i = S.pane) => tab().panes[i];
   const visiblePanes = () => (S.layout === "dual" ? [0, 1] : [0]);
-  const saveTabs = () => { if (PICK) return; store.set("tabs", S.tabs.filter((t) => !t.pinned).map((t) => t.panes[0].path)); store.set("pinnedTabs", S.tabs.filter((t) => t.pinned).map((t) => t.panes[0].path)); };
+  const saveTabs = () => { if (PICK) return; store.set("tabs", pref("rememberTabs") ? S.tabs.filter((t) => !t.pinned).map((t) => t.panes[0].path) : null); store.set("pinnedTabs", S.tabs.filter((t) => t.pinned).map((t) => t.panes[0].path)); };
 
   /* ---------- column filters (like Explorer's column header dropdowns) ---------- */
   const FCOLS = ["name", "mtime", "type", "size"];
@@ -403,6 +403,19 @@
     renderAll(true);
   }
   function addTab(path) { const t = newTab(path || HOME, FSX.real ? HOME : "E:\\Backups"); t.fresh = true; S.tabs.push(t); selectTab(S.tabs.length - 1); }
+  // a folder opened from outside Slate (another app, Explorer, Win+E)
+  async function openFromOutside(path) {
+    if (!pref("reuseTab")) return addTab(path || HOME);
+    if (path == null) return; // just launched again: the window coming forward is enough
+    const at = S.tabs.findIndex((t) => t.panes[0].path === path);
+    if (at >= 0) return selectTab(at);
+    // never navigate a pinned tab away from its folder
+    const i = tab().pinned ? S.tabs.findIndex((t) => !t.pinned) : S.tab;
+    if (i < 0) return addTab(path);
+    if (i !== S.tab) await selectTab(i);
+    S.pane = 0;
+    return go(0, path);
+  }
   function closeTab(i) {
     if (S.tabs[i] && S.tabs[i].pinned) return toast("Unpin the tab to close it (right-click it)");
     if (S.tabs.length === 1) { S.tabs[0] = newTab(HOME); S.tab = 0; return selectTab(0); }
@@ -2003,7 +2016,9 @@
     h += row("Update automatically", "Install new versions when Slate starts.", sw("auto", auto, "Update automatically", !FSX.real));
     h += row("Version", ver ? `Slate ${esc(ver)}` : "", `<button class="btn" data-run="check">Check for updates</button>`);
     h += `</section><section><h3>Browsing</h3>`;
-    h += row("When Slate opens", "", sel("startIn", pref("startIn"), "When Slate opens", [["last", "Reopen my last tabs"], ["recent", "Recent files"], ["home", "Home folder"], ["downloads", "Downloads"], ["thispc", "This PC"]]));
+    h += row("Open folders in the same tab", "Folders opened from other apps replace the current tab instead of adding a new one.", sw("reuseTab", pref("reuseTab"), "Open folders in the same tab"));
+    h += row("Remember open tabs", "Reopen the tabs you had when Slate was last closed. Pinned tabs always come back.", sw("rememberTabs", pref("rememberTabs"), "Remember open tabs"));
+    if (!pref("rememberTabs")) h += row("When Slate opens, show", "", sel("startIn", pref("startIn") === "last" ? "downloads" : pref("startIn"), "When Slate opens, show", [["recent", "Recent files"], ["home", "Home folder"], ["downloads", "Downloads"], ["thispc", "This PC"]]));
     h += row("Open items with", "", seg("singleClick", pref("singleClick") ? "1" : "0", "Open items with", [["0", "Double-click"], ["1", "Single click"]]));
     h += row("Show hidden files", "Also Ctrl+H.", sw("hidden", showHidden, "Show hidden files"));
     h += row("Open archives like folders", "Double-click a ZIP, 7z, RAR or TAR file to look inside, as in Explorer.", sw("openArchives", pref("openArchives"), "Open archives like folders"));
@@ -2373,8 +2388,14 @@
   /* ---------- start ---------- */
   // opened on a folder (Explorer's "Open in Slate", a file manager handler, Win+E)
   const startAt = PICK ? null : await FSX.startupPath().catch(() => null);
-  if (startAt) { S.tabs.push(newTab(startAt, HOME)); S.tab = S.tabs.length - 1; }
-  if (!PICK) FSX.onOpenPath((path) => addTab(path || HOME));
+  if (startAt) {
+    const at = pref("reuseTab") ? S.tabs.findIndex((t) => t.panes[0].path === startAt) : -1;
+    const free = pref("reuseTab") ? S.tabs.findIndex((t) => !t.pinned) : -1;
+    if (at >= 0) S.tab = at;
+    else if (free >= 0) { S.tabs[free] = newTab(startAt, HOME); S.tab = free; }
+    else { S.tabs.push(newTab(startAt, HOME)); S.tab = S.tabs.length - 1; }
+  }
+  if (!PICK) FSX.onOpenPath(openFromOutside);
   if (PICK) setupPicker();
   applyLayout();
   await Promise.all([0, 1].map((i) => load(pane(i).path).catch(() => { pane(i).path = HOME; return load(HOME); })));
